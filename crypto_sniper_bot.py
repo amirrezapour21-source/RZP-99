@@ -361,7 +361,7 @@ def main():
         return
     symbols=active_symbols(int(os.getenv("SCAN_TOP_N","40")))
     delay=max(60,int(os.getenv("POLL_SECONDS","90")))
-    LOG.info("RZP-99 Crypto Sniper starting; signal-only mode; top liquid USDT markets=%s",len(symbols))
+    LOG.info("RZP-99 Crypto Sniper starting; signal-only mode; eligible top-volume USDT markets=%s; minimum market age=%s days",len(symbols),MIN_LISTING_AGE_DAYS)
     if args.once:
         run_cycle(symbols)
         return
