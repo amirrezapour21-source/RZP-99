@@ -27,7 +27,7 @@ The optional public-data adapter uses KuCoin Futures' unauthenticated kline endp
 PYTHONPATH=src python -m rzp99.kucoin_futures --symbol XBTUSDTM --granularity 60 --start 2025-01-01T00:00:00Z --end 2025-02-01T00:00:00Z --output data/btcusdtm_1h.csv
 ```
 
-The downloader pages requests in windows of at most 500 candles, sorts results chronologically, rejects conflicting duplicates and out-of-range data, and preserves missing intervals. KuCoin states that kline data can be incomplete when no ticks occur. Choose a completed end boundary; the downloader does not silently remove a currently forming candle. Confirm the contract and timeframe before comparing results across markets.
+The downloader requests windows of at most 500 candle intervals and continues within a window when the endpoint returns fewer rows than requested, so a lower effective server-side page cap does not silently skip history. It sorts results chronologically, rejects conflicting duplicates and out-of-page data, and preserves missing intervals. KuCoin states that kline data can be incomplete when no ticks occur. Choose a completed end boundary; the downloader does not silently remove a currently forming candle. Confirm the contract and timeframe before comparing results across markets.
 
 ## Run a reproducible backtest
 ```bash
