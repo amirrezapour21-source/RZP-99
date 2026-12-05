@@ -5,11 +5,11 @@ import crypto_sniper_bot as bot
 class BotTests(unittest.TestCase):
     def test_active_symbols_selects_top_liquid_usdt_and_excludes_leveraged(self):
         tickers = [
-            {"symbol": f"COIN{i}-USDT", "volValue": str(i)}
+            {"symbol": f"COIN{i}-USDT", "volValue": str(i), "buy":"99.95", "sell":"100.05"}
             for i in range(1, 46)
         ] + [
-            {"symbol": "BTC3L-USDT", "volValue": "999"},
-            {"symbol": "ETH-USDC", "volValue": "1000"},
+            {"symbol": "BTC3L-USDT", "volValue": "999", "buy":"99.95", "sell":"100.05"},
+            {"symbol": "ETH-USDC", "volValue": "1000", "buy":"99.95", "sell":"100.05"},
         ]
         with patch.object(bot, "api", return_value={"ticker": tickers}), \
              patch.object(bot, "has_minimum_listing_history", return_value=True):
@@ -33,16 +33,28 @@ class BotTests(unittest.TestCase):
 
     def test_active_symbols_skips_recent_listings_and_fills_from_next_liquid_markets(self):
         tickers=[
-            {"symbol":"NEW1-USDT","volValue":"100"},
-            {"symbol":"NEW2-USDT","volValue":"90"},
-            {"symbol":"OLD1-USDT","volValue":"80"},
-            {"symbol":"OLD2-USDT","volValue":"70"},
+            {"symbol":"NEW1-USDT","volValue":"100","buy":"99.95","sell":"100.05"},
+            {"symbol":"NEW2-USDT","volValue":"90","buy":"99.95","sell":"100.05"},
+            {"symbol":"OLD1-USDT","volValue":"80","buy":"99.95","sell":"100.05"},
+            {"symbol":"OLD2-USDT","volValue":"70","buy":"99.95","sell":"100.05"},
         ]
         def old_enough(symbol):
             return symbol.startswith("OLD")
         with patch.object(bot,"api",return_value={"ticker":tickers}), \
              patch.object(bot,"has_minimum_listing_history",side_effect=old_enough):
             self.assertEqual(bot.active_symbols(2),["OLD1-USDT","OLD2-USDT"])
+
+    def test_ticker_spread_pct_calculates_midpoint_spread(self):
+        self.assertAlmostEqual(bot.ticker_spread_pct({"buy":"99.95","sell":"100.05"}),0.1)
+
+    def test_ticker_spread_pct_rejects_missing_or_invalid_quotes(self):
+        self.assertIsNone(bot.ticker_spread_pct({"buy":"0","sell":"1"}))
+        self.assertIsNone(bot.ticker_spread_pct({"buy":"101","sell":"100"}))
+
+    def test_pending_signal_expires_after_one_hour(self):
+        position={"created_at":1000,"entered":False}
+        self.assertFalse(bot.signal_entry_expired(position,4599))
+        self.assertTrue(bot.signal_entry_expired(position,4600))
 
     def test_send_reports_missing_telegram_secrets(self):
         with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN":"", "TELEGRAM_CHAT_ID":""}, clear=False):
