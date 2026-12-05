@@ -105,10 +105,14 @@ class Signal:
 
 def scan(symbol):
     h1=candles(symbol,"1hour",3600); m15=candles(symbol,"15min",900)
-    if len(h1)<55 or len(m15)<35: return None
+    if len(h1)<55 or len(m15)<35:
+        LOG.info("Rejected %s: insufficient candles (1H=%s, 15m=%s)", symbol, len(h1), len(m15))
+        return None
     closes=[c["close"] for c in h1]; fast,slow=ema(closes,20),ema(closes,50)
     side="LONG" if closes[-1]>fast>slow else "SHORT" if closes[-1]<fast<slow else None
-    if not side: return None
+    if not side:
+        LOG.info("Rejected %s: 1H EMA20/EMA50 trend not aligned", symbol)
+        return None
     base=m15[-30:-8]
     avg_body=sum(abs(c["close"]-c["open"]) for c in base)/len(base)
     avg_vol=sum(c["volume"] for c in base)/len(base)
@@ -117,9 +121,13 @@ def scan(symbol):
         c=m15[i]; d="LONG" if c["close"]>c["open"] else "SHORT"
         if d==side and abs(c["close"]-c["open"])>=1.5*avg_body and c["volume"]>=1.4*avg_vol:
             impulse_i=i; break
-    if impulse_i is None: return None
+    if impulse_i is None:
+        LOG.info("Rejected %s: no matching 15m impulse (body>=1.5x average and volume>=1.4x)", symbol)
+        return None
     imp=m15[impulse_i]; after=m15[impulse_i+1:-1]; last=m15[-1]
-    if len(after)<2: return None
+    if len(after)<2:
+        LOG.info("Rejected %s: insufficient pullback candles after impulse", symbol)
+        return None
     q=api(f"{API}/api/v1/market/orderbook/level1?symbol={symbol}")
     entry=float(q["price"]); bid=float(q["bestBid"]); ask=float(q["bestAsk"])
     ob=api(f"{API}/api/v3/market/orderbook/level2_20?symbol={symbol}")
@@ -127,22 +135,34 @@ def scan(symbol):
     size=abs(imp["close"]-imp["open"])
     if side=="LONG":
         low=min(c["low"] for c in after); retr=(imp["close"]-low)/max(size,1e-12)
-        if not (0.20<=retr<=0.75 and last["close"]>last["open"] and last["close"]>=m15[-2]["close"] and b>=a*1.02): return None
-        if entry>imp["high"]+size*0.15: return None
+        if not (0.20<=retr<=0.75 and last["close"]>last["open"] and last["close"]>=m15[-2]["close"] and b>=a*1.02):
+            LOG.info("Rejected %s LONG: pullback=%.2f (allowed 0.20-0.75), continuation=%s, book_bid/ask=%.3f (min 1.02)", symbol, retr, last["close"]>last["open"] and last["close"]>=m15[-2]["close"], b/max(a,1e-12))
+            return None
+        if entry>imp["high"]+size*0.15:
+            LOG.info("Rejected %s LONG: entry too far above impulse high", symbol)
+            return None
         stop=low*0.999; risk=entry-stop
-        if risk<=0: return None
+        if risk<=0:
+            LOG.info("Rejected %s: invalid stop distance", symbol)
+            return None
         pool=max(c["high"] for c in m15[-30:-1]); tp1=pool if pool>entry else entry+1.2*risk
         tp2=max(tp1,entry+2*risk)
     else:
         high=max(c["high"] for c in after); retr=(high-imp["close"])/max(size,1e-12)
-        if not (0.20<=retr<=0.75 and last["close"]<last["open"] and last["close"]<=m15[-2]["close"] and a>=b*1.02): return None
-        if entry<imp["low"]-size*0.15: return None
+        if not (0.20<=retr<=0.75 and last["close"]<last["open"] and last["close"]<=m15[-2]["close"] and a>=b*1.02):
+            LOG.info("Rejected %s SHORT: pullback=%.2f (allowed 0.20-0.75), continuation=%s, book_ask/bid=%.3f (min 1.02)", symbol, retr, last["close"]<last["open"] and last["close"]<=m15[-2]["close"], a/max(b,1e-12))
+            return None
+        if entry<imp["low"]-size*0.15:
+            LOG.info("Rejected %s SHORT: entry too far below impulse low", symbol)
+            return None
         stop=high*1.001; risk=stop-entry
         if risk<=0: return None
         pool=min(c["low"] for c in m15[-30:-1]); tp1=pool if pool<entry else entry-1.2*risk
         tp2=min(tp1,entry-2*risk)
     spread=(ask-bid)/entry*100; rr=abs(tp2-entry)/abs(entry-stop)
-    if spread<0 or spread>float(os.getenv("MAX_SPREAD_PCT","0.12")) or rr<1.8: return None
+    if spread<0 or spread>float(os.getenv("MAX_SPREAD_PCT","0.12")) or rr<1.8:
+        LOG.info("Rejected %s: spread=%.4f%% (max %.4f%%), RR=%.2f (min 1.80)", symbol, spread, float(os.getenv("MAX_SPREAD_PCT","0.12")), rr)
+        return None
     return Signal(symbol,side,entry,stop,tp1,tp2,rr,"LOW" if spread<=0.04 and rr>=2.2 else "MEDIUM")
 
 def format_signal(s):
