@@ -1,7 +1,10 @@
 """Validated market data structures used by the signal engine."""
 from __future__ import annotations
+
 from dataclasses import dataclass
 from datetime import datetime
+from math import isfinite
+
 
 @dataclass(frozen=True, slots=True)
 class Candle:
@@ -13,15 +16,22 @@ class Candle:
     volume: float
 
     def __post_init__(self) -> None:
+        if not isinstance(self.timestamp, datetime):
+            raise TypeError("timestamp must be a datetime")
+        if self.timestamp.tzinfo is None or self.timestamp.utcoffset() is None:
+            raise ValueError("timestamp must include a timezone")
         values = (self.open, self.high, self.low, self.close, self.volume)
-        if not all(isinstance(v, (int, float)) for v in values):
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in values):
             raise TypeError("OHLCV values must be numeric")
+        if not all(isfinite(v) for v in values):
+            raise ValueError("OHLCV values must be finite")
         if min(self.open, self.high, self.low, self.close) <= 0 or self.volume < 0:
             raise ValueError("Prices must be positive and volume non-negative")
         if self.high < max(self.open, self.close, self.low):
             raise ValueError("Candle high is inconsistent")
         if self.low > min(self.open, self.close, self.high):
             raise ValueError("Candle low is inconsistent")
+
 
 @dataclass(frozen=True, slots=True)
 class Signal:
