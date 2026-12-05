@@ -104,66 +104,47 @@ class Signal:
     symbol:str; side:str; entry:float; stop:float; tp1:float; tp2:float; rr:float; risk:str
 
 def scan(symbol):
-    h1=candles(symbol,"1hour",3600); m15=candles(symbol,"15min",900)
-    if len(h1)<55 or len(m15)<35:
-        LOG.info("Rejected %s: insufficient candles (1H=%s, 15m=%s)", symbol, len(h1), len(m15))
+    """Simple trend + EMA20 pullback/rejection setup; no volume or order-book gate."""
+    h1=candles(symbol,"1hour",3600)
+    m15=candles(symbol,"15min",900)
+    if len(h1)<51 or len(m15)<22:
+        LOG.info("Rejected %s: insufficient candles",symbol)
         return None
-    closes=[c["close"] for c in h1]; fast,slow=ema(closes,20),ema(closes,50)
-    side="LONG" if closes[-1]>fast>slow else "SHORT" if closes[-1]<fast<slow else None
-    if not side:
-        LOG.info("Rejected %s: 1H EMA20/EMA50 trend not aligned", symbol)
+
+    h1_closes=[c["close"] for c in h1]
+    fast,slow=ema(h1_closes,20),ema(h1_closes,50)
+    if fast==slow:
+        LOG.info("Rejected %s: flat 1H trend",symbol)
         return None
-    base=m15[-30:-8]
-    avg_body=sum(abs(c["close"]-c["open"]) for c in base)/len(base)
-    avg_vol=sum(c["volume"] for c in base)/len(base)
-    impulse_i=None
-    for i in range(len(m15)-4,max(-1,len(m15)-13),-1):
-        c=m15[i]; d="LONG" if c["close"]>c["open"] else "SHORT"
-        if d==side and abs(c["close"]-c["open"])>=1.25*avg_body and c["volume"]>=1.15*avg_vol:
-            impulse_i=i; break
-    if impulse_i is None:
-        LOG.info("Rejected %s: no matching 15m impulse (body>=1.25x average and volume>=1.15x)", symbol)
-        return None
-    imp=m15[impulse_i]; after=m15[impulse_i+1:-1]; last=m15[-1]
-    if len(after)<2:
-        LOG.info("Rejected %s: insufficient pullback candles after impulse", symbol)
-        return None
-    q=api(f"{API}/api/v1/market/orderbook/level1?symbol={symbol}")
-    entry=float(q["price"]); bid=float(q["bestBid"]); ask=float(q["bestAsk"])
-    ob=api(f"{API}/api/v3/market/orderbook/level2_20?symbol={symbol}")
-    b=sum(float(x[1]) for x in ob.get("bids",[])); a=sum(float(x[1]) for x in ob.get("asks",[]))
-    size=abs(imp["close"]-imp["open"])
+    side="LONG" if fast>slow else "SHORT"
+
+    closes=[c["close"] for c in m15]
+    pullback_ema=ema(closes,20)
+    last=m15[-1]
+    entry=last["close"]
+
     if side=="LONG":
-        low=min(c["low"] for c in after); retr=(imp["close"]-low)/max(size,1e-12)
-        if not (0.20<=retr<=0.75 and last["close"]>last["open"] and last["close"]>=m15[-2]["close"] and b>=a*1.00):
-            LOG.info("Rejected %s LONG: pullback=%.2f (allowed 0.20-0.75), continuation=%s, book_bid/ask=%.3f (min 1.00)", symbol, retr, last["close"]>last["open"] and last["close"]>=m15[-2]["close"], b/max(a,1e-12))
+        if not (last["low"]<=pullback_ema*1.003 and entry>pullback_ema and entry>last["open"]):
+            LOG.info("No simple LONG pullback: %s",symbol)
             return None
-        if entry>imp["high"]+size*0.15:
-            LOG.info("Rejected %s LONG: entry too far above impulse high", symbol)
-            return None
-        stop=low*0.999; risk=entry-stop
+        stop=min(c["low"] for c in m15[-5:])*0.999
+        risk=entry-stop
         if risk<=0:
-            LOG.info("Rejected %s: invalid stop distance", symbol)
             return None
-        pool=max(c["high"] for c in m15[-30:-1]); tp1=pool if pool>entry else entry+1.2*risk
-        tp2=max(tp1,entry+2*risk)
+        tp1=entry+risk
+        tp2=entry+1.5*risk
     else:
-        high=max(c["high"] for c in after); retr=(high-imp["close"])/max(size,1e-12)
-        if not (0.20<=retr<=0.75 and last["close"]<last["open"] and last["close"]<=m15[-2]["close"] and a>=b*1.00):
-            LOG.info("Rejected %s SHORT: pullback=%.2f (allowed 0.20-0.75), continuation=%s, book_ask/bid=%.3f (min 1.00)", symbol, retr, last["close"]<last["open"] and last["close"]<=m15[-2]["close"], a/max(b,1e-12))
+        if not (last["high"]>=pullback_ema*0.997 and entry<pullback_ema and entry<last["open"]):
+            LOG.info("No simple SHORT pullback: %s",symbol)
             return None
-        if entry<imp["low"]-size*0.15:
-            LOG.info("Rejected %s SHORT: entry too far below impulse low", symbol)
+        stop=max(c["high"] for c in m15[-5:])*1.001
+        risk=stop-entry
+        if risk<=0:
             return None
-        stop=high*1.001; risk=stop-entry
-        if risk<=0: return None
-        pool=min(c["low"] for c in m15[-30:-1]); tp1=pool if pool<entry else entry-1.2*risk
-        tp2=min(tp1,entry-2*risk)
-    spread=(ask-bid)/entry*100; rr=abs(tp2-entry)/abs(entry-stop)
-    if spread<0 or spread>float(os.getenv("MAX_SPREAD_PCT","0.12")) or rr<1.8:
-        LOG.info("Rejected %s: spread=%.4f%% (max %.4f%%), RR=%.2f (min 1.80)", symbol, spread, float(os.getenv("MAX_SPREAD_PCT","0.12")), rr)
-        return None
-    return Signal(symbol,side,entry,stop,tp1,tp2,rr,"LOW" if spread<=0.04 and rr>=2.2 else "MEDIUM")
+        tp1=entry-risk
+        tp2=entry-1.5*risk
+
+    return Signal(symbol,side,entry,stop,tp1,tp2,1.5,"MEDIUM")
 
 def format_signal(s):
     icon="🟢" if s.side=="LONG" else "🔴"
@@ -200,8 +181,7 @@ def test_telegram():
 def run_cycle(symbols):
     blocked,headlines,healthy=news_gate()
     if blocked:
-        LOG.warning("News risk gate active; healthy feeds=%s; headlines=%s",healthy,headlines or "unavailable")
-        return
+        LOG.warning("News risk warning only; continuing scan. healthy feeds=%s; headlines=%s",healthy,headlines or "unavailable")
     for symbol in symbols:
         try:
             s=scan(symbol)
