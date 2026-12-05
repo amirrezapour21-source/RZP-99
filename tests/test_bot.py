@@ -67,12 +67,22 @@ class BotTests(unittest.TestCase):
         self.assertEqual(tp2, 109.0)
         self.assertEqual(rr, 3.0)
 
-    def test_structure_targets_fallback_is_not_a_small_fixed_target(self):
+    def test_structure_targets_reject_when_two_real_swing_levels_do_not_exist(self):
         candles = [{"high": 101.0, "low": 99.0} for _ in range(10)]
+        self.assertIsNone(bot.structure_targets(candles, "SHORT", 100.0, 1.0))
+
+    def test_structure_targets_requires_two_real_levels_for_short(self):
+        candles = [{"high": 103.0, "low": 99.0} for _ in range(10)]
+        candles[3]["low"] = 95.0
+        self.assertIsNone(bot.structure_targets(candles, "SHORT", 100.0, 1.0))
+
+    def test_structure_targets_uses_two_real_levels_for_short(self):
+        candles = [{"high": 103.0, "low": 99.0} for _ in range(12)]
+        candles[3]["low"] = 94.0
+        candles[8]["low"] = 90.0
         tp1, tp2, rr = bot.structure_targets(candles, "SHORT", 100.0, 1.0)
-        self.assertEqual(tp1, 97.5)
-        self.assertEqual(tp2, 96.5)
-        self.assertEqual(rr, 2.5)
+        self.assertEqual((tp1,tp2),(94.0,90.0))
+        self.assertEqual(rr,6.0)
 
 
     def test_candle_event_entry_and_long_targets(self):
@@ -86,6 +96,14 @@ class BotTests(unittest.TestCase):
     def test_candle_event_prioritizes_stop_on_ambiguous_candle(self):
         p={"side":"LONG","entry":100,"stop":98,"tp1":104,"tp2":106,"entered":True}
         self.assertEqual(bot.candle_event(p,{"high":107,"low":97}),["SL"])
+
+    def test_pending_entry_and_stop_in_same_candle_reports_entry_then_stop(self):
+        p={"side":"SHORT","entry":100,"stop":102,"tp1":96,"tp2":94,"entered":False}
+        self.assertEqual(bot.candle_event(p,{"high":103,"low":99}),["ENTRY","SL"])
+
+    def test_pending_signal_without_entry_touch_has_no_event(self):
+        p={"side":"LONG","entry":100,"stop":98,"tp1":104,"tp2":106,"entered":False}
+        self.assertEqual(bot.candle_event(p,{"high":99.9,"low":98.5}),[])
 
     def test_ema_calculation(self):
         self.assertAlmostEqual(bot.ema([1, 2, 3, 4, 5], 3), 4.0)
