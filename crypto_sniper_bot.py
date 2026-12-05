@@ -43,6 +43,27 @@ def candles(symbol, kind, seconds, limit=100):
             out.append(dict(time=ts,open=float(x[1]),close=float(x[2]),high=float(x[3]),low=float(x[4]),volume=float(x[5])))
     return out[-limit:]
 
+def active_symbols(limit=40):
+    """Select the most liquid USDT spot markets from KuCoin's 24h ticker."""
+    tickers=api(f"{API}/api/v1/market/allTickers").get("ticker",[])
+    excluded=("2L","2S","3L","3S","5L","5S","UP","DOWN","BULL","BEAR")
+    ranked=[]
+    for item in tickers:
+        symbol=item.get("symbol","")
+        if not symbol.endswith("-USDT"):
+            continue
+        base=symbol[:-5]
+        if base.endswith(excluded):
+            continue
+        try:
+            turnover=float(item.get("volValue") or 0)
+        except (TypeError,ValueError):
+            continue
+        if turnover>0:
+            ranked.append((turnover,symbol))
+    ranked.sort(reverse=True)
+    return [symbol for _,symbol in ranked[:max(1,int(limit))]]
+
 def ema(a,n):
     if len(a)<n: raise ValueError("Not enough candles")
     v=sum(a[:n])/n; k=2/(n+1)
@@ -161,9 +182,9 @@ def main():
     parser.add_argument("--once",action="store_true",help="Run one scan cycle and exit")
     args=parser.parse_args()
     load_env(); logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
-    symbols=[x.strip().upper() for x in os.getenv("SYMBOLS","BTC-USDT,ETH-USDT,SOL-USDT,XRP-USDT").split(",") if x.strip()]
+    symbols=active_symbols(int(os.getenv("SCAN_TOP_N","40")))
     delay=max(60,int(os.getenv("POLL_SECONDS","90")))
-    LOG.info("RZP-99 Crypto Sniper starting; signal-only mode; symbols=%s",symbols)
+    LOG.info("RZP-99 Crypto Sniper starting; signal-only mode; top liquid USDT markets=%s",len(symbols))
     if args.once:
         run_cycle(symbols)
         return
