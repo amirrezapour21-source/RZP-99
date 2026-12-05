@@ -278,7 +278,7 @@ def run_cycle(symbols):
                 delivered=send(format_signal(s))
                 if delivered:
                     key=f"{symbol}:{s.side}:{int(time.time())}"
-                    state[key]={"symbol":symbol,"side":s.side,"entry":s.entry,"stop":s.stop,"tp1":s.tp1,"tp2":s.tp2,"entered":False,"tp1_hit":False,"tp2_hit":False,"closed":False,"last_checked":int(time.time()//900*900)}
+                    state[key]={"symbol":symbol,"side":s.side,"entry":s.entry,"stop":s.stop,"tp1":s.tp1,"tp2":s.tp2,"entered":False,"tp1_hit":False,"tp2_hit":False,"closed":False,"last_checked":int(time.time()//900*900)-900}
                     changed=True
                     LOG.info("Telegram signal delivered and monitoring started: %s %s",symbol,s.side)
                 else: LOG.error("Signal NOT delivered to Telegram: %s %s",symbol,s.side)
