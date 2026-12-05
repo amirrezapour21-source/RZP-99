@@ -56,6 +56,20 @@ class BotTests(unittest.TestCase):
         self.assertFalse(bot.signal_entry_expired(position,4599))
         self.assertTrue(bot.signal_entry_expired(position,4600))
 
+    def test_entered_signal_does_not_expire(self):
+        position={"created_at":1000,"entered":True}
+        self.assertFalse(bot.signal_entry_expired(position,100000))
+
+    def test_active_symbols_rejects_markets_with_wide_or_missing_spread(self):
+        tickers=[
+            {"symbol":"WIDE-USDT","volValue":"1000","buy":"99.0","sell":"101.0"},
+            {"symbol":"UNKNOWN-USDT","volValue":"900"},
+            {"symbol":"TIGHT-USDT","volValue":"800","buy":"99.95","sell":"100.05"},
+        ]
+        with patch.object(bot,"api",return_value={"ticker":tickers}), \\
+             patch.object(bot,"has_minimum_listing_history",return_value=True):
+            self.assertEqual(bot.active_symbols(1),["TIGHT-USDT"])
+
     def test_send_reports_missing_telegram_secrets(self):
         with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN":"", "TELEGRAM_CHAT_ID":""}, clear=False):
             with patch.object(bot, "LOG") as log, patch("builtins.print"):
