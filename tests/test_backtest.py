@@ -55,7 +55,7 @@ def test_stop_wins_when_stop_and_target_hit_same_bar(monkeypatch):
     data[52] = Candle(data[52].timestamp, 100, 101, 99, 100, 100)
     data[53] = Candle(data[53].timestamp, 100, 111, 94, 100, 100)
     calls = iter([fake_signal(), None])
-    monkeypatch.setattr(backtest, "detect_signal", lambda *a, **k: next(calls))
+    monkeypatch.setattr(backtest, "detect_signal", lambda *a, **k: next(calls, None))
     result = run_backtest("BTCUSDT", data, fee_bps_per_side=0, slippage_bps_per_side=0)
     assert result.trades[0].exit_reason == "STOP"
     assert result.trades[0].exit == 95
@@ -64,7 +64,7 @@ def test_stop_wins_when_stop_and_target_hit_same_bar(monkeypatch):
 def test_incomplete_position_is_counted_separately(monkeypatch):
     data = flat_history(54)
     calls = iter([fake_signal(), None])
-    monkeypatch.setattr(backtest, "detect_signal", lambda *a, **k: next(calls))
+    monkeypatch.setattr(backtest, "detect_signal", lambda *a, **k: next(calls, None))
     result = run_backtest("BTCUSDT", data, max_holding_bars=5)
     assert result.trade_count == 0
     assert result.open_at_end == 1
@@ -75,7 +75,7 @@ def test_costs_reduce_net_r(monkeypatch):
     data = flat_history(70)
     data[53] = Candle(data[53].timestamp, 100, 111, 99, 110, 100)
     calls = iter([fake_signal(), None])
-    monkeypatch.setattr(backtest, "detect_signal", lambda *a, **k: next(calls))
+    monkeypatch.setattr(backtest, "detect_signal", lambda *a, **k: next(calls, None))
     result = run_backtest("BTCUSDT", data, fee_bps_per_side=5, slippage_bps_per_side=2)
     assert result.trade_count == 1
     assert result.trades[0].net_r < result.trades[0].gross_r
