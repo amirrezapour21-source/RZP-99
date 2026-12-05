@@ -48,6 +48,19 @@ class BotTests(unittest.TestCase):
         self.assertEqual(tp2, 96.5)
         self.assertEqual(rr, 2.5)
 
+
+    def test_candle_event_entry_and_long_targets(self):
+        p={"side":"LONG","entry":100,"stop":98,"tp1":104,"tp2":106,"entered":False}
+        self.assertEqual(bot.candle_event(p,{"high":101,"low":99}),["ENTRY"])
+        p["entered"]=True
+        self.assertEqual(bot.candle_event(p,{"high":105,"low":101}),["TP1"])
+        p["tp1_hit"]=True
+        self.assertEqual(bot.candle_event(p,{"high":107,"low":101}),["TP2"])
+
+    def test_candle_event_prioritizes_stop_on_ambiguous_candle(self):
+        p={"side":"LONG","entry":100,"stop":98,"tp1":104,"tp2":106,"entered":True}
+        self.assertEqual(bot.candle_event(p,{"high":107,"low":97}),["SL"])
+
     def test_ema_calculation(self):
         self.assertAlmostEqual(bot.ema([1, 2, 3, 4, 5], 3), 4.0)
 
