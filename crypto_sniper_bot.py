@@ -47,13 +47,14 @@ def active_symbols(limit=40):
     """Select the most liquid USDT spot markets from KuCoin's 24h ticker."""
     tickers=api(f"{API}/api/v1/market/allTickers").get("ticker",[])
     excluded=("2L","2S","3L","3S","5L","5S","UP","DOWN","BULL","BEAR")
+    non_crypto_bases={"USDC","USDE","DAI","TUSD","FDUSD","PYUSD","USDD","USD1","USDG","EURC","EUR","NVDAX","NVDAON","QQQX","SPYX","SNDKX"}
     ranked=[]
     for item in tickers:
         symbol=item.get("symbol","")
         if not symbol.endswith("-USDT"):
             continue
         base=symbol[:-5]
-        if base.endswith(excluded):
+        if base.endswith(excluded) or base in non_crypto_bases:
             continue
         try:
             turnover=float(item.get("volValue") or 0)
