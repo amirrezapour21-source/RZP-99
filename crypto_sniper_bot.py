@@ -139,25 +139,42 @@ def send(message):
     with urlopen(req,timeout=12) as r:
         if not json.loads(r.read().decode()).get("ok"): raise RuntimeError("Telegram send failed")
 
+def run_cycle(symbols):
+    blocked,headlines,healthy=news_gate()
+    if blocked:
+        LOG.warning("News risk gate active; healthy feeds=%s; headlines=%s",healthy,headlines or "unavailable")
+        return
+    for symbol in symbols:
+        try:
+            s=scan(symbol)
+            if s:
+                send(format_signal(s))
+                LOG.info("Signal sent: %s %s",symbol,s.side)
+            else:
+                LOG.info("No setup: %s",symbol)
+        except Exception:
+            LOG.exception("Scan failed: %s",symbol)
+
 def main():
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--once",action="store_true",help="Run one scan cycle and exit")
+    args=parser.parse_args()
     load_env(); logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
     symbols=[x.strip().upper() for x in os.getenv("SYMBOLS","BTC-USDT,ETH-USDT,SOL-USDT,XRP-USDT").split(",") if x.strip()]
-    delay=max(60,int(os.getenv("POLL_SECONDS","90"))); sent=set()
-    LOG.info("RZP-99 Crypto Sniper running in signal-only mode")
+    delay=max(60,int(os.getenv("POLL_SECONDS","90")))
+    LOG.info("RZP-99 Crypto Sniper starting; signal-only mode; symbols=%s",symbols)
+    if args.once:
+        run_cycle(symbols)
+        return
     while True:
         try:
-            blocked,headlines,healthy=news_gate()
-            if blocked: LOG.warning("News risk gate active; healthy feeds=%s; headlines=%s",healthy,headlines or "unavailable")
-            else:
-                for symbol in symbols:
-                    try:
-                        s=scan(symbol)
-                        if s:
-                            key=(symbol,s.side,int(time.time()//900))
-                            if key not in sent: send(format_signal(s)); sent.add(key)
-                    except Exception: LOG.exception("Scan failed: %s",symbol)
+            run_cycle(symbols)
             time.sleep(delay)
-        except KeyboardInterrupt: break
-        except Exception: LOG.exception("Main loop failed"); time.sleep(delay)
+        except KeyboardInterrupt:
+            break
+        except Exception:
+            LOG.exception("Main loop failed")
+            time.sleep(delay)
 
 if __name__=="__main__": main()
