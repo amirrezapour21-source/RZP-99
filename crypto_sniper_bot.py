@@ -110,6 +110,13 @@ def active_symbols(limit=40):
     LOG.info("Eligible high-volume USDT markets: %s/%s (minimum age: %s days; max spread: %.3f%%)",len(selected),target,MIN_LISTING_AGE_DAYS,max_spread)
     return selected
 
+def signal_entry_expired(position, candle_time):
+    """Expire a pending entry once one hour has passed since signal creation."""
+    if position.get("entered"):
+        return False
+    created_at=int(position.get("created_at") or 0)
+    return created_at>0 and candle_time>=created_at+ENTRY_TTL_SECONDS
+
 def ema(a,n):
     if len(a)<n: raise ValueError("Not enough candles")
     v=sum(a[:n])/n; k=2/(n+1)
@@ -336,7 +343,7 @@ def monitor_open_signals(state):
             bars=candles(position["symbol"],"15min",900,limit=100)
             for bar in bars:
                 if bar["time"]<=position["last_checked"]: continue
-                if not position.get("entered") and bar["time"]>=position["created_at"]+ENTRY_TTL_SECONDS:
+                if signal_entry_expired(position,bar["time"]):
                     symbol=position["symbol"].replace("-", "/")
                     expiry_message=f"⌛ SIGNAL EXPIRED — {symbol}\n\nEntry was not reached within 1 hour. This setup is no longer active.\n\n📡 RZP-99 | SIGNAL ONLY"
                     if send(expiry_message):
@@ -371,10 +378,10 @@ def monitor_open_signals(state):
                     if message is not None and not send(message):
                         LOG.error("Event notification failed; state left unchanged for retry: %s %s",symbol,event)
                         break
-                    if event=="ENTRY": position["entered"]=True
-                    elif event=="TP1": position["tp1_hit"]=True
-                    elif event=="TP2": position["tp2_hit"]=True; position["closed"]=True
-                    elif event=="SL": position["closed"]=True
+                    if event=="ENTRY": position["entered"]=True; changed=True
+                    elif event=="TP1": position["tp1_hit"]=True; changed=True
+                    elif event=="TP2": position["tp2_hit"]=True; position["closed"]=True; changed=True
+                    elif event=="SL": position["closed"]=True; changed=True
                 else:
                     position["last_checked"]=bar["time"]; changed=True
                 if position.get("closed"): break
@@ -383,20 +390,24 @@ def monitor_open_signals(state):
 
 
 def send_pending_cancellation_notices(state):
-    changed=False
-    for position in state.values():
-        if not position.get("cancelled") or not position.get("cancellation_notice_pending"):
-            continue
-        symbol=position.get("symbol","UNKNOWN").replace("-", "/")
-        message=f"⚠️ SIGNAL CANCELLED — {symbol}\n\nThe previous setup used synthetic take-profit levels and is invalid under the corrected rules. Do not use its old Entry, TP, or SL levels.\n\n📡 RZP-99 | SIGNAL ONLY"
-        try:
-            if send(message):
+    pending=[p for p in state.values()
+             if p.get("cancelled") and p.get("cancellation_notice_pending")]
+    if not pending:
+        return False
+    symbols=sorted({p.get("symbol","UNKNOWN").replace("-", "/") for p in pending})
+    message=("⚠️ INVALID SIGNALS CANCELLED\n\n"
+             +", ".join(symbols)
+             +"\n\nThe previous setups used synthetic take-profit levels and are invalid under the corrected rules. "
+             "Do not use their old Entry, TP, or SL levels.\n\n📡 RZP-99 | SIGNAL ONLY")
+    try:
+        if send(message):
+            for position in pending:
                 position["cancellation_notice_pending"]=False
                 position["cancellation_notice_sent"]=True
-                changed=True
-        except Exception:
-            LOG.exception("Cancellation notice failed; will retry: %s",symbol)
-    return changed
+            return True
+    except Exception:
+        LOG.exception("Consolidated cancellation notice failed; will retry")
+    return False
 
 def run_cycle(symbols):
     state,state_sha=load_signal_state()
