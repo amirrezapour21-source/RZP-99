@@ -3,6 +3,21 @@ from unittest.mock import patch, MagicMock
 import crypto_sniper_bot as bot
 
 class BotTests(unittest.TestCase):
+    def test_active_symbols_selects_top_liquid_usdt_and_excludes_leveraged(self):
+        tickers = [
+            {"symbol": f"COIN{i}-USDT", "volValue": str(i)}
+            for i in range(1, 46)
+        ] + [
+            {"symbol": "BTC3L-USDT", "volValue": "999"},
+            {"symbol": "ETH-USDC", "volValue": "1000"},
+        ]
+        with patch.object(bot, "api", return_value={"ticker": tickers}):
+            symbols = bot.active_symbols(40)
+        self.assertEqual(len(symbols), 40)
+        self.assertEqual(symbols[0], "COIN45-USDT")
+        self.assertNotIn("BTC3L-USDT", symbols)
+        self.assertTrue(all(s.endswith("-USDT") for s in symbols))
+
     def test_ema_calculation(self):
         self.assertAlmostEqual(bot.ema([1, 2, 3, 4, 5], 3), 4.0)
 
