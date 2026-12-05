@@ -6,6 +6,8 @@ Simple **signal-only** KuCoin scanner. It never places trades.
 - 1H EMA20/EMA50 determines LONG or SHORT direction.
 - Enter after a 15m pullback to EMA20 and a candle closing back in the trend direction.
 - Stop sits beyond the recent 8-candle 15m swing.
+- Markets with missing or wider-than-0.12% top-of-book spread are excluded.
+- A pending entry expires after 1 hour; only candles that begin after the signal timestamp are monitored for entry.
 - TP1 and TP2 must be two distinct confirmed 1H swing-liquidity levels in the trade direction, each at least 2R from entry. If two valid levels do not exist, the setup is rejected; synthetic R-multiple targets are never created.
 - News is a warning only; it does not stop the scan.
 - Signal-only: no orders are placed. A 2R target is a design floor, not a profit guarantee.
