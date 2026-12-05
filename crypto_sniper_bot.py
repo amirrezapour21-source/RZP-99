@@ -168,12 +168,17 @@ def scan(symbol):
     return Signal(symbol,side,entry,stop,tp1,tp2,rr,"MEDIUM")
 
 def format_signal(s):
-    icon="🟢" if s.side=="LONG" else "🔴"
-    return (f"📊 {s.symbol.replace('-', '/')} — SIGNAL\n\n{icon} Direction: {s.side}\n"
-      "📈 Strategy: 1H Trend + 15m Pullback + 1H Liquidity Targets\n\n"
-      f"📍 Entry\n{s.entry:.8g}\n\n🛑 Stop Loss\n{s.stop:.8g}\n\n"
-      f"🎯 Take Profit\nTP1 → {s.tp1:.8g}\nTP2 → {s.tp2:.8g}\n\n"
-      f"⚖️ Risk/Reward\n1 : {s.rr:.2f}\n\n⚠️ Risk Level\n{s.risk}\n\n🏦 Exchange\nKuCoin")
+    symbol=s.symbol.replace("-", "/")
+    direction="🟢 LONG" if s.side=="LONG" else "🔴 SHORT"
+    risk=abs(s.entry-s.stop)
+    tp1_rr=abs(s.tp1-s.entry)/risk if risk else 0
+    tp2_rr=abs(s.tp2-s.entry)/risk if risk else 0
+    return (f"🚨 NEW SIGNAL — {symbol}\n\n{direction}\n"
+      f"📍 Entry: {s.entry:.8g}\n"
+      f"🎯 TP1: {s.tp1:.8g} ({tp1_rr:.2f}R)\n"
+      f"🎯 TP2: {s.tp2:.8g} ({tp2_rr:.2f}R)\n"
+      f"🛑 SL: {s.stop:.8g}\n\n"
+      "📡 RZP-99 | SIGNAL ONLY")
 
 def send(message):
     token=os.getenv("TELEGRAM_BOT_TOKEN","").strip()
@@ -248,18 +253,28 @@ def monitor_open_signals(state):
             for bar in bars:
                 if bar["time"]<=position["last_checked"]: continue
                 for event in candle_event(position,bar):
+                    symbol=position["symbol"].replace("-", "/")
+                    side=position["side"]
+                    entry=position["entry"]
                     if event=="ENTRY":
                         position["entered"]=True
-                        send(f"🟦 ENTRY HIT — {position['symbol']} {position['side']}\nEntry: {position['entry']:.8g}\nSL: {position['stop']:.8g}\nTP1: {position['tp1']:.8g}\nTP2: {position['tp2']:.8g}")
+                        direction="🟢 LONG ACTIVE" if side=="LONG" else "🔴 SHORT ACTIVE"
+                        send(f"➕ ENTRY EXECUTED — {symbol}\n\n📍 Entry: {entry:.8g}\n{direction}\n\n🎯 TP1: {position['tp1']:.8g}\n🎯 TP2: {position['tp2']:.8g}\n🛑 SL: {position['stop']:.8g}")
                     elif event=="TP1":
                         position["tp1_hit"]=True
-                        send(f"🟢 TP1 HIT — {position['symbol']} {position['side']}\nTarget: {position['tp1']:.8g}")
+                        move=((position["tp1"]-entry)/entry*100) if side=="LONG" else ((entry-position["tp1"])/entry*100)
+                        send(f"🏆 TP1 HIT — {symbol}\n\n{'🟢' if side=='LONG' else '🔴'} {side}\n✅ TP1 hit\n\n📈 Price Move: +{move:.2f}%")
                     elif event=="TP2":
                         position["tp2_hit"]=True; position["closed"]=True
-                        send(f"🏁 TP2 HIT — {position['symbol']} {position['side']}\nTarget: {position['tp2']:.8g}\nSignal completed.")
+                        move=((position["tp2"]-entry)/entry*100) if side=="LONG" else ((entry-position["tp2"])/entry*100)
+                        risk=abs(entry-position["stop"])
+                        reward=abs(position["tp2"]-entry)
+                        rr=reward/risk if risk else 0
+                        send(f"🏆 TP HIT — {symbol}\n\n{'🟢' if side=='LONG' else '🔴'} {side}\n✅ TP hit\n\n📈 Total Profit: +{move:.2f}%\n⚖️ Final R:R: 1:{rr:.2f}\n\n🟢 TRADE CLOSED")
                     elif event=="SL":
                         position["closed"]=True
-                        send(f"🔴 STOP LOSS HIT — {position['symbol']} {position['side']}\nStop: {position['stop']:.8g}\nSignal closed.")
+                        loss=(abs(entry-position["stop"])/entry*100) if entry else 0
+                        send(f"🛑 STOP LOSS HIT — {symbol}\n\n{'🟢' if side=='LONG' else '🔴'} {side}\n📍 Entry: {entry:.8g}\n🛑 SL: {position['stop']:.8g} ❌\n\n📉 Loss: -{loss:.2f}%\n\n🔴 TRADE CLOSED")
                 position["last_checked"]=bar["time"]; changed=True
                 if position.get("closed"): break
         except Exception: LOG.exception("Signal monitoring failed: %s",position.get("symbol"))
