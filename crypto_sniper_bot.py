@@ -119,10 +119,10 @@ def scan(symbol):
     impulse_i=None
     for i in range(len(m15)-5,max(-1,len(m15)-10),-1):
         c=m15[i]; d="LONG" if c["close"]>c["open"] else "SHORT"
-        if d==side and abs(c["close"]-c["open"])>=1.5*avg_body and c["volume"]>=1.4*avg_vol:
+        if d==side and abs(c["close"]-c["open"])>=1.25*avg_body and c["volume"]>=1.15*avg_vol:
             impulse_i=i; break
     if impulse_i is None:
-        LOG.info("Rejected %s: no matching 15m impulse (body>=1.5x average and volume>=1.4x)", symbol)
+        LOG.info("Rejected %s: no matching 15m impulse (body>=1.25x average and volume>=1.15x)", symbol)
         return None
     imp=m15[impulse_i]; after=m15[impulse_i+1:-1]; last=m15[-1]
     if len(after)<2:
@@ -135,8 +135,8 @@ def scan(symbol):
     size=abs(imp["close"]-imp["open"])
     if side=="LONG":
         low=min(c["low"] for c in after); retr=(imp["close"]-low)/max(size,1e-12)
-        if not (0.20<=retr<=0.75 and last["close"]>last["open"] and last["close"]>=m15[-2]["close"] and b>=a*1.02):
-            LOG.info("Rejected %s LONG: pullback=%.2f (allowed 0.20-0.75), continuation=%s, book_bid/ask=%.3f (min 1.02)", symbol, retr, last["close"]>last["open"] and last["close"]>=m15[-2]["close"], b/max(a,1e-12))
+        if not (0.20<=retr<=0.75 and last["close"]>last["open"] and last["close"]>=m15[-2]["close"] and b>=a*1.00):
+            LOG.info("Rejected %s LONG: pullback=%.2f (allowed 0.20-0.75), continuation=%s, book_bid/ask=%.3f (min 1.00)", symbol, retr, last["close"]>last["open"] and last["close"]>=m15[-2]["close"], b/max(a,1e-12))
             return None
         if entry>imp["high"]+size*0.15:
             LOG.info("Rejected %s LONG: entry too far above impulse high", symbol)
@@ -149,8 +149,8 @@ def scan(symbol):
         tp2=max(tp1,entry+2*risk)
     else:
         high=max(c["high"] for c in after); retr=(high-imp["close"])/max(size,1e-12)
-        if not (0.20<=retr<=0.75 and last["close"]<last["open"] and last["close"]<=m15[-2]["close"] and a>=b*1.02):
-            LOG.info("Rejected %s SHORT: pullback=%.2f (allowed 0.20-0.75), continuation=%s, book_ask/bid=%.3f (min 1.02)", symbol, retr, last["close"]<last["open"] and last["close"]<=m15[-2]["close"], a/max(b,1e-12))
+        if not (0.20<=retr<=0.75 and last["close"]<last["open"] and last["close"]<=m15[-2]["close"] and a>=b*1.00):
+            LOG.info("Rejected %s SHORT: pullback=%.2f (allowed 0.20-0.75), continuation=%s, book_ask/bid=%.3f (min 1.00)", symbol, retr, last["close"]<last["open"] and last["close"]<=m15[-2]["close"], a/max(b,1e-12))
             return None
         if entry<imp["low"]-size*0.15:
             LOG.info("Rejected %s SHORT: entry too far below impulse low", symbol)
