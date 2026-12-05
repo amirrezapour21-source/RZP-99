@@ -35,7 +35,7 @@ def test_cli_serializes_unbounded_profit_factor_as_valid_json(tmp_path, capsys, 
     for i in range(60):
         stamp = (start + timedelta(hours=i)).isoformat()
         rows.append(f"{stamp},100,101,99,100,100")
-    path.write_text("\\n".join(rows) + "\\n", encoding="utf-8")
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
     trade = TradeResult("BTCUSDT", "LONG", start, start + timedelta(hours=1),
                         100, 110, 95, 110, "TARGET", 2.0, 1.8)
     monkeypatch.setattr(cli, "run_backtest", lambda *args, **kwargs: BacktestResult((trade,), 0, 0))
