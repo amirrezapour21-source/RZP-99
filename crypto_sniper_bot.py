@@ -153,7 +153,7 @@ def main():
                     try:
                         s=scan(symbol)
                         if s:
-                            key=(symbol,s.side)
+                            key=(symbol,s.side,int(time.time()//900))
                             if key not in sent: send(format_signal(s)); sent.add(key)
                     except Exception: LOG.exception("Scan failed: %s",symbol)
             time.sleep(delay)
