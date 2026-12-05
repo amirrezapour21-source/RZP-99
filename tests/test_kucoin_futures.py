@@ -87,6 +87,8 @@ def test_fetch_rejects_bad_time_range_and_interval(monkeypatch):
         kucoin.fetch_kucoin_futures_klines("XBTUSDTM", 60, start, start)
     with pytest.raises(ValueError, match="granularity"):
         kucoin.fetch_kucoin_futures_klines("XBTUSDTM", 7, start, start + timedelta(hours=1))
+    with pytest.raises(ValueError, match="align"):
+        kucoin.fetch_kucoin_futures_klines("XBTUSDTM", 60, start + timedelta(minutes=1), start + timedelta(hours=1))
 
 
 def test_downloaded_csv_round_trips_through_strict_loader(monkeypatch, tmp_path):
