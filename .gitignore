@@ -1,26 +1,4 @@
-# Secrets and local configuration
 .env
-.env.*
-!.env.example
-
-# Python
 __pycache__/
-*.py[cod]
-*.pyo
-.venv/
-venv/
-env/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-
-# Runtime artifacts
-logs/
+*.pyc
 *.log
-*.sqlite3
-*.db
-
-# Editors and OS
-.DS_Store
-.idea/
-.vscode/
