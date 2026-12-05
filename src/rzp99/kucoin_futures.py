@@ -48,6 +48,8 @@ def fetch_kucoin_futures_klines(
         raise ValueError("timeout must be positive")
 
     interval_ms = granularity * 60_000
+    if start_ms % interval_ms or end_ms % interval_ms:
+        raise ValueError("start and end must align to candle boundaries")
     cursor = start_ms
     candles_by_time: dict[int, Candle] = {}
 
