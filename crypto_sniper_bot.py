@@ -250,16 +250,16 @@ def monitor_open_signals(state):
                 for event in candle_event(position,bar):
                     if event=="ENTRY":
                         position["entered"]=True
-                        send(f"🟦 ENTRY HIT — {position['symbol']} {position['side']}\\nEntry: {position['entry']:.8g}\\nSL: {position['stop']:.8g}\\nTP1: {position['tp1']:.8g}\\nTP2: {position['tp2']:.8g}")
+                        send(f"🟦 ENTRY HIT — {position['symbol']} {position['side']}\nEntry: {position['entry']:.8g}\nSL: {position['stop']:.8g}\nTP1: {position['tp1']:.8g}\nTP2: {position['tp2']:.8g}")
                     elif event=="TP1":
                         position["tp1_hit"]=True
-                        send(f"🟢 TP1 HIT — {position['symbol']} {position['side']}\\nTarget: {position['tp1']:.8g}")
+                        send(f"🟢 TP1 HIT — {position['symbol']} {position['side']}\nTarget: {position['tp1']:.8g}")
                     elif event=="TP2":
                         position["tp2_hit"]=True; position["closed"]=True
-                        send(f"🏁 TP2 HIT — {position['symbol']} {position['side']}\\nTarget: {position['tp2']:.8g}\\nSignal completed.")
+                        send(f"🏁 TP2 HIT — {position['symbol']} {position['side']}\nTarget: {position['tp2']:.8g}\nSignal completed.")
                     elif event=="SL":
                         position["closed"]=True
-                        send(f"🔴 STOP LOSS HIT — {position['symbol']} {position['side']}\\nStop: {position['stop']:.8g}\\nSignal closed.")
+                        send(f"🔴 STOP LOSS HIT — {position['symbol']} {position['side']}\nStop: {position['stop']:.8g}\nSignal closed.")
                 position["last_checked"]=bar["time"]; changed=True
                 if position.get("closed"): break
         except Exception: LOG.exception("Signal monitoring failed: %s",position.get("symbol"))
