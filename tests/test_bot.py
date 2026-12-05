@@ -18,6 +18,19 @@ class BotTests(unittest.TestCase):
         self.assertNotIn("BTC3L-USDT", symbols)
         self.assertTrue(all(s.endswith("-USDT") for s in symbols))
 
+    def test_send_reports_missing_telegram_secrets(self):
+        with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN":"", "TELEGRAM_CHAT_ID":""}, clear=False):
+            with patch.object(bot, "LOG") as log, patch("builtins.print"):
+                self.assertFalse(bot.send("test"))
+                log.error.assert_called_once()
+
+    @patch.object(bot, "urlopen")
+    def test_send_delivers_to_telegram(self, mock_open):
+        response = MagicMock()
+        response.read.return_value = b'{"ok":true,"result":{}}')
+        mock_open.return_value.__enter__.return_value = response
+        with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN":"123:abc", "TELEGRAM_CHAT_ID":"456"}):
+            self.assertTrue(bot.send("test signal"))
     def test_ema_calculation(self):
         self.assertAlmostEqual(bot.ema([1, 2, 3, 4, 5], 3), 4.0)
 
