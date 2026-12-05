@@ -30,10 +30,11 @@ def test_fetch_maps_futures_rows_to_utc_candles(monkeypatch):
 
     def fake_urlopen(url, timeout):
         seen.append((url, timeout))
-        return FakeResponse({
-            "code": "200000",
-            "data": [[timestamp_ms, "100", "103", "99", "102", "12.5", "1275"]],
-        })
+        params = parse_qs(urlparse(url).query)
+        page_start = int(params["from"][0])
+        page_end = int(params["to"][0])
+        rows = [[timestamp_ms, "100", "103", "99", "102", "12.5", "1275"]] if page_start <= timestamp_ms <= page_end else []
+        return FakeResponse({"code": "200000", "data": rows})
 
     monkeypatch.setattr(kucoin, "urlopen", fake_urlopen)
     candles = kucoin.fetch_kucoin_futures_klines(
@@ -95,14 +96,14 @@ def test_downloaded_csv_round_trips_through_strict_loader(monkeypatch, tmp_path)
     start = datetime(2025, 1, 1, tzinfo=timezone.utc)
     ts = int(start.timestamp() * 1000)
 
-    monkeypatch.setattr(
-        kucoin,
-        "urlopen",
-        lambda url, timeout: FakeResponse({
-            "code": "200000",
-            "data": [[ts, 100, 102, 99, 101, 15]],
-        }),
-    )
+    def fake_urlopen(url, timeout):
+        params = parse_qs(urlparse(url).query)
+        page_start = int(params["from"][0])
+        page_end = int(params["to"][0])
+        rows = [[ts, 100, 102, 99, 101, 15]] if page_start <= ts <= page_end else []
+        return FakeResponse({"code": "200000", "data": rows})
+
+    monkeypatch.setattr(kucoin, "urlopen", fake_urlopen)
     candles = kucoin.fetch_kucoin_futures_klines(
         "XBTUSDTM", 60, start, start + timedelta(hours=1)
     )
