@@ -110,3 +110,34 @@ def test_downloaded_csv_round_trips_through_strict_loader(monkeypatch, tmp_path)
     kucoin.write_ohlcv_csv(candles, path)
     loaded = load_ohlcv_csv(path)
     assert loaded == candles
+
+
+def test_fetch_continues_when_server_caps_page_at_200_rows(monkeypatch):
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    start_ms = int(start.timestamp() * 1000)
+    calls = []
+
+    def fake_urlopen(url, timeout):
+        params = parse_qs(urlparse(url).query)
+        calls.append(params)
+        page_start = int(params["from"][0])
+        page_end = int(params["to"][0])
+        rows = []
+        for index in range(200):
+            ts = page_start + index * 60_000
+            if ts > page_end:
+                break
+            rows.append([ts, 100, 101, 99, 100, 10])
+        return FakeResponse({"code": "200000", "data": rows})
+
+    monkeypatch.setattr(kucoin, "urlopen", fake_urlopen)
+    end = start + timedelta(minutes=500)
+    candles = kucoin.fetch_kucoin_futures_klines("XBTUSDTM", 1, start, end)
+
+    assert len(calls) == 3
+    assert len(candles) == 501
+    assert candles[0].timestamp == start
+    assert candles[-1].timestamp == end
+    assert int(calls[0]["from"][0]) == start_ms
+    assert int(calls[1]["from"][0]) == start_ms + 200 * 60_000
+    assert int(calls[2]["from"][0]) == start_ms + 400 * 60_000
