@@ -71,8 +71,7 @@ class BotTests(unittest.TestCase):
     def test_signal_template_contains_required_fields(self):
         signal = bot.Signal("BTC-USDT", "LONG", 100.0, 98.0, 104.0, 106.0, 3.0, "MEDIUM")
         message = bot.format_signal(signal)
-        for label in ("Direction: LONG", "Entry", "Stop Loss", "TP1", "TP2",
-                      "Risk/Reward", "Risk Level", "KuCoin"):
+        for label in ("LONG", "Entry:", "TP1:", "TP2:", "SL:", "RZP-99"):
             self.assertIn(label, message)
 
     @patch.object(bot, "urlopen", side_effect=OSError("offline"))
@@ -102,6 +101,24 @@ class BotTests(unittest.TestCase):
             blocked, headlines, healthy = bot.news_gate()
         self.assertFalse(blocked)
         self.assertEqual(healthy, 1)
+
+    def test_duplicate_open_signals_are_deduplicated_by_symbol(self):
+        state={
+            "BTC-USDT:LONG:100":{"symbol":"BTC-USDT","side":"LONG","closed":False},
+            "BTC-USDT:LONG:200":{"symbol":"BTC-USDT","side":"LONG","closed":False},
+            "ETH-USDT:SHORT:300":{"symbol":"ETH-USDT","side":"SHORT","closed":False},
+            "SOL-USDT:LONG:400":{"symbol":"SOL-USDT","side":"LONG","closed":True},
+        }
+        changed=bot.deduplicate_active_signals(state)
+        self.assertTrue(changed)
+        self.assertEqual(set(state),{"BTC-USDT:LONG:100","ETH-USDT:SHORT:300","SOL-USDT:LONG:400"})
+
+    def test_active_signal_blocks_same_symbol_even_if_direction_changes(self):
+        state={"BTC-USDT:LONG:100":{"symbol":"BTC-USDT","side":"LONG","closed":False}}
+        self.assertTrue(bot.has_active_signal(state,"BTC-USDT"))
+        self.assertFalse(bot.has_active_signal(state,"ETH-USDT"))
+        state["BTC-USDT:LONG:100"]["closed"]=True
+        self.assertFalse(bot.has_active_signal(state,"BTC-USDT"))
 
 if __name__ == "__main__":
     unittest.main()
