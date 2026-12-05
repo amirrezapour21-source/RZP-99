@@ -33,7 +33,7 @@ class BotTests(unittest.TestCase):
             self.assertTrue(bot.send("test signal"))
 
     def test_structure_targets_use_next_swing_and_minimum_two_r(self):
-        candles = [{"high": 110.0, "low": 90.0} for _ in range(10)]
+        candles = [{"high": 103.0, "low": 90.0} for _ in range(10)]
         candles[4]["high"] = 106.0
         candles[7]["high"] = 109.0
         tp1, tp2, rr = bot.structure_targets(candles, "LONG", 100.0, 2.0)
