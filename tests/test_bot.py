@@ -31,6 +31,23 @@ class BotTests(unittest.TestCase):
         mock_open.return_value.__enter__.return_value = response
         with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN":"123:abc", "TELEGRAM_CHAT_ID":"456"}):
             self.assertTrue(bot.send("test signal"))
+
+    def test_structure_targets_use_next_swing_and_minimum_two_r(self):
+        candles = [{"high": 110.0, "low": 90.0} for _ in range(10)]
+        candles[4]["high"] = 106.0
+        candles[7]["high"] = 109.0
+        tp1, tp2, rr = bot.structure_targets(candles, "LONG", 100.0, 2.0)
+        self.assertEqual(tp1, 106.0)
+        self.assertEqual(tp2, 109.0)
+        self.assertEqual(rr, 3.0)
+
+    def test_structure_targets_fallback_is_not_a_small_fixed_target(self):
+        candles = [{"high": 101.0, "low": 99.0} for _ in range(10)]
+        tp1, tp2, rr = bot.structure_targets(candles, "SHORT", 100.0, 1.0)
+        self.assertEqual(tp1, 97.5)
+        self.assertEqual(tp2, 96.5)
+        self.assertEqual(rr, 2.5)
+
     def test_ema_calculation(self):
         self.assertAlmostEqual(bot.ema([1, 2, 3, 4, 5], 3), 4.0)
 
