@@ -1,0 +1,34 @@
+name: RZP-99 Live Signal Scanner
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crypto_sniper_bot.py"
+      - ".github/workflows/live-scan.yml"
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rzp99-live-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run one live scan cycle
+        env:
+          SYMBOLS: BTC-USDT,ETH-USDT,SOL-USDT,XRP-USDT
+          MAX_SPREAD_PCT: "0.12"
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python crypto_sniper_bot.py --once
