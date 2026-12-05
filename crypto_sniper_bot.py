@@ -154,12 +154,28 @@ def format_signal(s):
       f"⚖️ Risk/Reward\n1 : {s.rr:.2f}\n\n⚠️ Risk Level\n{s.risk}\n\n🏦 Exchange\nKuCoin")
 
 def send(message):
-    token=os.getenv("TELEGRAM_BOT_TOKEN",""); chat=os.getenv("TELEGRAM_CHAT_ID","")
-    if not token or not chat: print(message); return
+    token=os.getenv("TELEGRAM_BOT_TOKEN","").strip()
+    chat=os.getenv("TELEGRAM_CHAT_ID","").strip()
+    if not token or not chat:
+        LOG.error("Telegram is NOT configured: add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in GitHub Actions secrets")
+        print(message)
+        return False
     from urllib.parse import urlencode
-    req=Request(f"https://api.telegram.org/bot{token}/sendMessage",data=urlencode({"chat_id":chat,"text":message}).encode())
-    with urlopen(req,timeout=12) as r:
-        if not json.loads(r.read().decode()).get("ok"): raise RuntimeError("Telegram send failed")
+    req=Request(f"https://api.telegram.org/bot{token}/sendMessage",
+        data=urlencode({"chat_id":chat,"text":message,"disable_web_page_preview":"true"}).encode(),
+        headers={"Content-Type":"application/x-www-form-urlencoded"})
+    with urlopen(req,timeout=15) as r:
+        result=json.loads(r.read().decode())
+    if not result.get("ok"):
+        raise RuntimeError("Telegram API rejected message: "+str(result.get("description","unknown error")))
+    return True
+
+def test_telegram():
+    if not os.getenv("TELEGRAM_BOT_TOKEN","").strip() or not os.getenv("TELEGRAM_CHAT_ID","").strip():
+        raise RuntimeError("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID GitHub secret")
+    if not send("RZP-99 Telegram connection test successful. Signal-only mode is active; no trades are executed."):
+        raise RuntimeError("Telegram test message was not delivered")
+    LOG.info("Telegram test message delivered successfully")
 
 def run_cycle(symbols):
     blocked,headlines,healthy=news_gate()
@@ -170,8 +186,11 @@ def run_cycle(symbols):
         try:
             s=scan(symbol)
             if s:
-                send(format_signal(s))
-                LOG.info("Signal sent: %s %s",symbol,s.side)
+                delivered=send(format_signal(s))
+                if delivered:
+                    LOG.info("Telegram signal delivered: %s %s",symbol,s.side)
+                else:
+                    LOG.error("Signal NOT delivered to Telegram: %s %s",symbol,s.side)
             else:
                 LOG.info("No setup: %s",symbol)
         except Exception:
@@ -181,8 +200,12 @@ def main():
     import argparse
     parser=argparse.ArgumentParser()
     parser.add_argument("--once",action="store_true",help="Run one scan cycle and exit")
+    parser.add_argument("--test-telegram",action="store_true",help="Send a Telegram connection test and exit")
     args=parser.parse_args()
     load_env(); logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
+    if args.test_telegram:
+        test_telegram()
+        return
     symbols=active_symbols(int(os.getenv("SCAN_TOP_N","40")))
     delay=max(60,int(os.getenv("POLL_SECONDS","90")))
     LOG.info("RZP-99 Crypto Sniper starting; signal-only mode; top liquid USDT markets=%s",len(symbols))
