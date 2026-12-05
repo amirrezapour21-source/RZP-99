@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from math import isfinite
 from dataclasses import asdict
 from pathlib import Path
 
@@ -30,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
         slippage_bps_per_side=args.slippage_bps,
         max_holding_bars=args.max_holding_bars,
     )
+    profit_factor = result.profit_factor
     payload = {
         "symbol": args.symbol,
         "bars": len(candles),
@@ -39,7 +41,8 @@ def main(argv: list[str] | None = None) -> int:
         "signals_skipped": result.signals_skipped,
         "open_at_end": result.open_at_end,
         "win_rate": result.win_rate,
-        "profit_factor": result.profit_factor,
+        "profit_factor": profit_factor if isfinite(profit_factor) else None,
+        "profit_factor_status": "finite" if isfinite(profit_factor) else "unbounded_no_losses",
         "net_r_total": sum(trade.net_r for trade in result.trades),
         "trades": [
             {
