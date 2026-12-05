@@ -103,8 +103,34 @@ def news_gate():
 class Signal:
     symbol:str; side:str; entry:float; stop:float; tp1:float; tp2:float; rr:float; risk:str
 
+def structure_targets(h1, side, entry, risk):
+    """Use confirmed 1H swing liquidity; keep the first target at least 2R away."""
+    levels=[]
+    for i in range(2,len(h1)-2):
+        if side=="LONG":
+            level=h1[i]["high"]
+            if level>=max(x["high"] for x in h1[i-2:i+3]):
+                if level>=entry+2.0*risk:
+                    levels.append(level)
+        else:
+            level=h1[i]["low"]
+            if level<=min(x["low"] for x in h1[i-2:i+3]):
+                if level<=entry-2.0*risk:
+                    levels.append(level)
+    if side=="LONG":
+        levels=sorted(set(levels))
+        tp1=levels[0] if levels else entry+2.5*risk
+        farther=[x for x in levels if x>tp1]
+        tp2=farther[0] if farther else max(entry+3.5*risk,tp1+0.5*risk)
+    else:
+        levels=sorted(set(levels),reverse=True)
+        tp1=levels[0] if levels else entry-2.5*risk
+        farther=[x for x in levels if x<tp1]
+        tp2=farther[0] if farther else min(entry-3.5*risk,tp1-0.5*risk)
+    return tp1,tp2,abs(tp1-entry)/risk
+
 def scan(symbol):
-    """Simple trend + EMA20 pullback/rejection setup; no volume or order-book gate."""
+    """1H trend + 15m EMA pullback; exits target the next 1H liquidity zones."""
     h1=candles(symbol,"1hour",3600)
     m15=candles(symbol,"15min",900)
     if len(h1)<51 or len(m15)<22:
@@ -127,24 +153,19 @@ def scan(symbol):
         if not (last["low"]<=pullback_ema*1.003 and entry>pullback_ema and entry>last["open"]):
             LOG.info("No simple LONG pullback: %s",symbol)
             return None
-        stop=min(c["low"] for c in m15[-5:])*0.999
+        stop=min(x["low"] for x in m15[-8:])*0.999
         risk=entry-stop
-        if risk<=0:
-            return None
-        tp1=entry+risk
-        tp2=entry+1.5*risk
     else:
         if not (last["high"]>=pullback_ema*0.997 and entry<pullback_ema and entry<last["open"]):
             LOG.info("No simple SHORT pullback: %s",symbol)
             return None
-        stop=max(c["high"] for c in m15[-5:])*1.001
+        stop=max(x["high"] for x in m15[-8:])*1.001
         risk=stop-entry
-        if risk<=0:
-            return None
-        tp1=entry-risk
-        tp2=entry-1.5*risk
 
-    return Signal(symbol,side,entry,stop,tp1,tp2,1.5,"MEDIUM")
+    if risk<=0:
+        return None
+    tp1,tp2,rr=structure_targets(h1,side,entry,risk)
+    return Signal(symbol,side,entry,stop,tp1,tp2,rr,"MEDIUM")
 
 def format_signal(s):
     icon="🟢" if s.side=="LONG" else "🔴"
