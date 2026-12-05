@@ -199,7 +199,75 @@ def test_telegram():
         raise RuntimeError("Telegram test message was not delivered")
     LOG.info("Telegram test message delivered successfully")
 
+def load_signal_state():
+    """Load durable signal-monitoring state from this repository."""
+    import base64
+    from urllib.request import Request, urlopen
+    from urllib.error import HTTPError
+    token=os.getenv("GITHUB_TOKEN","").strip(); repo=os.getenv("GITHUB_REPOSITORY","").strip()
+    if not token or not repo: raise RuntimeError("GitHub token/repository missing; cannot monitor signals across runs")
+    url=f"https://api.github.com/repos/{repo}/contents/signal_state.json"
+    req=Request(url,headers={"Authorization":f"Bearer {token}","Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"})
+    try:
+        with urlopen(req,timeout=15) as response: data=json.loads(response.read().decode())
+        return json.loads(base64.b64decode(data["content"]).decode()),data["sha"]
+    except HTTPError as exc:
+        if exc.code==404: return {},None
+        raise
+
+def save_signal_state(state, sha):
+    import base64
+    from urllib.request import Request, urlopen
+    token=os.environ["GITHUB_TOKEN"].strip(); repo=os.environ["GITHUB_REPOSITORY"].strip()
+    url=f"https://api.github.com/repos/{repo}/contents/signal_state.json"
+    body={"message":"Persist signal monitoring state","content":base64.b64encode(json.dumps(state,separators=(",",":")).encode()).decode()}
+    if sha: body["sha"]=sha
+    req=Request(url,data=json.dumps(body).encode(),method="PUT",headers={"Authorization":f"Bearer {token}","Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"})
+    with urlopen(req,timeout=20) as response: result=json.loads(response.read().decode())
+    return result["content"]["sha"]
+
+def candle_event(position, candle):
+    side=position["side"]; high,low=candle["high"],candle["low"]
+    if not position.get("entered"):
+        return ["ENTRY"] if (high>=position["entry"] if side=="LONG" else low<=position["entry"]) else []
+    stop=(low<=position["stop"]) if side=="LONG" else (high>=position["stop"])
+    tp1=(high>=position["tp1"]) if side=="LONG" else (low<=position["tp1"])
+    tp2=(high>=position["tp2"]) if side=="LONG" else (low<=position["tp2"])
+    if stop: return ["SL"]
+    events=[]
+    if tp1 and not position.get("tp1_hit"): events.append("TP1")
+    if tp2 and not position.get("tp2_hit"): events.append("TP2")
+    return events
+
+def monitor_open_signals(state):
+    changed=False
+    for key,position in list(state.items()):
+        if position.get("closed"): continue
+        try:
+            bars=candles(position["symbol"],"15min",900,limit=100)
+            for bar in bars:
+                if bar["time"]<=position["last_checked"]: continue
+                for event in candle_event(position,bar):
+                    if event=="ENTRY":
+                        position["entered"]=True
+                        send(f"🟦 ENTRY HIT — {position['symbol']} {position['side']}\\nEntry: {position['entry']:.8g}\\nSL: {position['stop']:.8g}\\nTP1: {position['tp1']:.8g}\\nTP2: {position['tp2']:.8g}")
+                    elif event=="TP1":
+                        position["tp1_hit"]=True
+                        send(f"🟢 TP1 HIT — {position['symbol']} {position['side']}\\nTarget: {position['tp1']:.8g}")
+                    elif event=="TP2":
+                        position["tp2_hit"]=True; position["closed"]=True
+                        send(f"🏁 TP2 HIT — {position['symbol']} {position['side']}\\nTarget: {position['tp2']:.8g}\\nSignal completed.")
+                    elif event=="SL":
+                        position["closed"]=True
+                        send(f"🔴 STOP LOSS HIT — {position['symbol']} {position['side']}\\nStop: {position['stop']:.8g}\\nSignal closed.")
+                position["last_checked"]=bar["time"]; changed=True
+                if position.get("closed"): break
+        except Exception: LOG.exception("Signal monitoring failed: %s",position.get("symbol"))
+    return changed
+
 def run_cycle(symbols):
+    state,state_sha=load_signal_state()
+    changed=monitor_open_signals(state)
     blocked,headlines,healthy=news_gate()
     if blocked:
         LOG.warning("News risk warning only; continuing scan. healthy feeds=%s; headlines=%s",healthy,headlines or "unavailable")
@@ -209,13 +277,14 @@ def run_cycle(symbols):
             if s:
                 delivered=send(format_signal(s))
                 if delivered:
-                    LOG.info("Telegram signal delivered: %s %s",symbol,s.side)
-                else:
-                    LOG.error("Signal NOT delivered to Telegram: %s %s",symbol,s.side)
-            else:
-                LOG.info("No setup: %s",symbol)
-        except Exception:
-            LOG.exception("Scan failed: %s",symbol)
+                    key=f"{symbol}:{s.side}:{int(time.time())}"
+                    state[key]={"symbol":symbol,"side":s.side,"entry":s.entry,"stop":s.stop,"tp1":s.tp1,"tp2":s.tp2,"entered":False,"tp1_hit":False,"tp2_hit":False,"closed":False,"last_checked":int(time.time()//900*900)}
+                    changed=True
+                    LOG.info("Telegram signal delivered and monitoring started: %s %s",symbol,s.side)
+                else: LOG.error("Signal NOT delivered to Telegram: %s %s",symbol,s.side)
+            else: LOG.info("No setup: %s",symbol)
+        except Exception: LOG.exception("Scan failed: %s",symbol)
+    if changed: save_signal_state(state,state_sha)
 
 def main():
     import argparse
