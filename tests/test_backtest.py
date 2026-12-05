@@ -42,7 +42,7 @@ def test_stop_gap_fills_at_worse_open(monkeypatch):
     data[52] = Candle(data[52].timestamp, 100, 101, 99, 100, 100)
     data[53] = Candle(data[53].timestamp, 90, 92, 88, 91, 100)
     calls = iter([fake_signal(), None])
-    monkeypatch.setattr(backtest, "detect_signal", lambda *a, **k: next(calls))
+    monkeypatch.setattr(backtest, "detect_signal", lambda *a, **k: next(calls, None))
     result = run_backtest("BTCUSDT", data, fee_bps_per_side=0, slippage_bps_per_side=0)
     assert result.trade_count == 1
     assert result.trades[0].exit_reason == "STOP"
