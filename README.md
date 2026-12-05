@@ -3,12 +3,12 @@
 Simple **signal-only** KuCoin scanner. It never places trades.
 
 ## Strategy
-- 1H EMA trend determines direction.
-- A recent 15m volume-backed spike must match that direction.
-- Wait for a 20–75% pullback and a continuation candle.
-- Confirm basic order-book pressure and nearby swing liquidity.
-- Reject late entries after an extended spike; calculate stop, TP1 and TP2.
-- Pause signals on fresh high-impact crypto or macro headlines. If all news feeds are unavailable, pause because news risk is unknown.
+- 1H EMA20/EMA50 determines LONG or SHORT direction.
+- Enter after a 15m pullback to EMA20 and a candle closing back in the trend direction.
+- Stop sits beyond the recent 8-candle 15m swing.
+- TP1 targets the nearest confirmed 1H swing-liquidity level at least 2R away; TP2 targets the next level. If no qualifying swing exists, use a 2.5R / 3.5R fallback.
+- News is a warning only; it does not stop the scan.
+- Signal-only: no orders are placed. A 2R target is a design floor, not a profit guarantee.
 
 ## Run
 Python 3.10+; no third-party packages or KuCoin API key required for public data.
