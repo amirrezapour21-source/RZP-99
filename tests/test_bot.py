@@ -27,7 +27,7 @@ class BotTests(unittest.TestCase):
     @patch.object(bot, "urlopen")
     def test_send_delivers_to_telegram(self, mock_open):
         response = MagicMock()
-        response.read.return_value = b'{"ok":true,"result":{}}')
+        response.read.return_value = b'{"ok":true,"result":{}}'
         mock_open.return_value.__enter__.return_value = response
         with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN":"123:abc", "TELEGRAM_CHAT_ID":"456"}):
             self.assertTrue(bot.send("test signal"))
