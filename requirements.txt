@@ -1,2 +1,1 @@
-# Runtime currently uses Python standard library only.
-# Add pinned dependencies only after the data-provider and deployment choices are validated.
+# Python standard library only.
