@@ -66,7 +66,7 @@ class BotTests(unittest.TestCase):
             {"symbol":"UNKNOWN-USDT","volValue":"900"},
             {"symbol":"TIGHT-USDT","volValue":"800","buy":"99.95","sell":"100.05"},
         ]
-        with patch.object(bot,"api",return_value={"ticker":tickers}), \\
+        with patch.object(bot,"api",return_value={"ticker":tickers}), \
              patch.object(bot,"has_minimum_listing_history",return_value=True):
             self.assertEqual(bot.active_symbols(1),["TIGHT-USDT"])
 
