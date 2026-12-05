@@ -44,6 +44,8 @@ def candles(symbol, kind, seconds, limit=100):
     return out[-limit:]
 
 MIN_LISTING_AGE_DAYS=30
+MAX_SPREAD_PCT_DEFAULT=0.12
+ENTRY_TTL_SECONDS=4*15*60
 
 def has_minimum_listing_history(symbol, now=None):
     """Reject markets without at least 30 days of daily candle history."""
@@ -54,12 +56,25 @@ def has_minimum_listing_history(symbol, now=None):
         return False
     return history[0]["time"]<=cutoff
 
+def ticker_spread_pct(item):
+    """Calculate the current top-of-book spread from KuCoin allTickers."""
+    try:
+        bid=float(item.get("buy") or 0)
+        ask=float(item.get("sell") or 0)
+    except (TypeError,ValueError):
+        return None
+    if bid<=0 or ask<bid:
+        return None
+    mid=(bid+ask)/2
+    return (ask-bid)/mid*100 if mid>0 else None
+
 def active_symbols(limit=40):
     """Select the 40 highest-turnover eligible USDT markets, excluding listings under 30 days."""
     tickers=api(f"{API}/api/v1/market/allTickers").get("ticker",[])
     excluded=("2L","2S","3L","3S","5L","5S","UP","DOWN","BULL","BEAR")
     non_crypto_bases={"USDC","USDE","DAI","TUSD","FDUSD","PYUSD","USDD","USD1","USDG","EURC","EUR","NVDAX","NVDAON","QQQX","SPYX","SNDKX"}
     ranked=[]
+    max_spread=float(os.getenv("MAX_SPREAD_PCT",str(MAX_SPREAD_PCT_DEFAULT)))
     for item in tickers:
         symbol=item.get("symbol","")
         if not symbol.endswith("-USDT"):
@@ -71,14 +86,18 @@ def active_symbols(limit=40):
             turnover=float(item.get("volValue") or 0)
         except (TypeError,ValueError):
             continue
+        spread=ticker_spread_pct(item)
+        if spread is None or spread>max_spread:
+            LOG.info("Rejected %s: spread unavailable or above %.3f%%",symbol,max_spread)
+            continue
         if turnover>0:
-            ranked.append((turnover,symbol))
+            ranked.append((turnover,symbol,spread))
     ranked.sort(reverse=True)
     selected=[]
     target=max(1,int(limit))
     # Check a wider liquidity-ranked pool so new listings do not reduce the
     # eligible universe below 40 when older, liquid markets are available.
-    for _,symbol in ranked[:target*3]:
+    for _,symbol,_ in ranked[:target*3]:
         try:
             if has_minimum_listing_history(symbol):
                 selected.append(symbol)
@@ -88,7 +107,7 @@ def active_symbols(limit=40):
                 LOG.info("Rejected %s: market has less than %s days of history",symbol,MIN_LISTING_AGE_DAYS)
         except Exception as exc:
             LOG.warning("Rejected %s: listing-age check unavailable: %s",symbol,exc)
-    LOG.info("Eligible high-volume USDT markets: %s/%s (minimum age: %s days)",len(selected),target,MIN_LISTING_AGE_DAYS)
+    LOG.info("Eligible high-volume USDT markets: %s/%s (minimum age: %s days; max spread: %.3f%%)",len(selected),target,MIN_LISTING_AGE_DAYS,max_spread)
     return selected
 
 def ema(a,n):
@@ -310,9 +329,25 @@ def monitor_open_signals(state):
     for key,position in list(state.items()):
         if position.get("closed"): continue
         try:
+            if not position.get("created_at"):
+                try: position["created_at"]=int(key.rsplit(":",1)[1])
+                except (ValueError,IndexError): position["created_at"]=int(position.get("last_checked",0))+900
+                changed=True
             bars=candles(position["symbol"],"15min",900,limit=100)
             for bar in bars:
                 if bar["time"]<=position["last_checked"]: continue
+                if not position.get("entered") and bar["time"]>=position["created_at"]+ENTRY_TTL_SECONDS:
+                    symbol=position["symbol"].replace("-", "/")
+                    expiry_message=f"⌛ SIGNAL EXPIRED — {symbol}\n\nEntry was not reached within 1 hour. This setup is no longer active.\n\n📡 RZP-99 | SIGNAL ONLY"
+                    if send(expiry_message):
+                        position["closed"]=True
+                        position["cancelled"]=True
+                        position["close_reason"]="entry_not_reached_within_1h"
+                        position["last_checked"]=bar["time"]
+                        changed=True
+                    else:
+                        LOG.error("Signal expiry notification failed; state left unchanged: %s",symbol)
+                    break
                 for event in candle_event(position,bar):
                     symbol=position["symbol"].replace("-", "/")
                     side=position["side"]
@@ -347,9 +382,26 @@ def monitor_open_signals(state):
     return changed
 
 
+def send_pending_cancellation_notices(state):
+    changed=False
+    for position in state.values():
+        if not position.get("cancelled") or not position.get("cancellation_notice_pending"):
+            continue
+        symbol=position.get("symbol","UNKNOWN").replace("-", "/")
+        message=f"⚠️ SIGNAL CANCELLED — {symbol}\n\nThe previous setup used synthetic take-profit levels and is invalid under the corrected rules. Do not use its old Entry, TP, or SL levels.\n\n📡 RZP-99 | SIGNAL ONLY"
+        try:
+            if send(message):
+                position["cancellation_notice_pending"]=False
+                position["cancellation_notice_sent"]=True
+                changed=True
+        except Exception:
+            LOG.exception("Cancellation notice failed; will retry: %s",symbol)
+    return changed
+
 def run_cycle(symbols):
     state,state_sha=load_signal_state()
     changed=deduplicate_active_signals(state)
+    changed=send_pending_cancellation_notices(state) or changed
     changed=monitor_open_signals(state) or changed
     blocked,headlines,healthy=news_gate()
     if blocked:
@@ -364,7 +416,7 @@ def run_cycle(symbols):
                 delivered=send(format_signal(s))
                 if delivered:
                     key=f"{symbol}:{s.side}:{int(time.time())}"
-                    state[key]={"symbol":symbol,"side":s.side,"entry":s.entry,"stop":s.stop,"tp1":s.tp1,"tp2":s.tp2,"entered":False,"tp1_hit":False,"tp2_hit":False,"closed":False,"last_checked":int(time.time()//900*900)-900}
+                    state[key]={"symbol":symbol,"side":s.side,"entry":s.entry,"stop":s.stop,"tp1":s.tp1,"tp2":s.tp2,"entered":False,"tp1_hit":False,"tp2_hit":False,"closed":False,"created_at":int(time.time()),"last_checked":int(time.time()//900*900)}
                     changed=True
                     LOG.info("Telegram signal delivered and monitoring started: %s %s",symbol,s.side)
                 else: LOG.error("Signal NOT delivered to Telegram: %s %s",symbol,s.side)
