@@ -76,6 +76,7 @@ def fetch_kucoin_futures_klines(
         if not isinstance(rows, list) or len(rows) > MAX_CANDLES_PER_REQUEST:
             raise RuntimeError("KuCoin Futures returned an invalid candle page")
 
+        page_timestamps: list[int] = []
         for row in rows:
             if not isinstance(row, (list, tuple)) or len(row) < 6:
                 raise RuntimeError("KuCoin Futures returned a malformed candle row")
@@ -92,14 +93,21 @@ def fetch_kucoin_futures_klines(
             except (TypeError, ValueError, OverflowError, OSError) as exc:
                 raise RuntimeError(f"KuCoin Futures returned invalid candle data: {exc}") from exc
 
-            if not start_ms <= timestamp_ms <= end_ms:
-                raise RuntimeError("KuCoin Futures returned a candle outside the requested range")
+            if not cursor <= timestamp_ms <= page_end:
+                raise RuntimeError("KuCoin Futures returned a candle outside the requested page")
+            page_timestamps.append(timestamp_ms)
             previous = candles_by_time.get(timestamp_ms)
             if previous is not None and previous != candle:
                 raise RuntimeError("KuCoin Futures returned conflicting duplicate candles")
             candles_by_time[timestamp_ms] = candle
 
-        cursor = page_end + interval_ms
+        # Some deployments cap responses below the documented 500 rows.
+        # Continue from the last returned candle inside the same time window
+        # until it is exhausted; only advance past the window when empty or complete.
+        if page_timestamps and max(page_timestamps) < page_end:
+            cursor = max(page_timestamps) + interval_ms
+        else:
+            cursor = page_end + interval_ms
 
     return [candles_by_time[key] for key in sorted(candles_by_time)]
 
