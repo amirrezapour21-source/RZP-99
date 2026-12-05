@@ -52,6 +52,11 @@ jobs:
               for left, right in zip(candles, candles[1:])
               if right.timestamp - left.timestamp > timedelta(hours=1)
           ]
+          max_gap_hours = max(
+              (int((right.timestamp - left.timestamp) / timedelta(hours=1)) - 1
+               for left, right in zip(candles, candles[1:])),
+              default=0,
+          )
           report = {
               "source": "KuCoin Futures public OHLCV endpoint",
               "symbol": "XBTUSDTM",
@@ -63,15 +68,16 @@ jobs:
               "last_timestamp": candles[-1].timestamp.isoformat(),
               "missing_intervals_count": len(gaps),
               "missing_hour_bars_total": sum(item["missing_hour_bars"] for item in gaps),
+              "max_consecutive_missing_hours": max_gap_hours,
               "missing_intervals_sample": gaps[:20],
-              "data_validation": "PASS",
+              "data_validation": "PASS" if max_gap_hours <= 3 else "FAIL",
               "note": "Missing intervals are reported, never synthetically filled. This is a pipeline smoke test, not strategy validation.",
           }
           with open("artifacts/data_quality.json", "w", encoding="utf-8") as handle:
               json.dump(report, handle, indent=2, allow_nan=False)
           print(json.dumps(report, indent=2, allow_nan=False))
-          if len(candles) < 100:
-              raise SystemExit("Too few real candles returned; refusing to treat this as a successful data smoke test.")
+          if len(candles) < 500 or max_gap_hours > 3:
+              raise SystemExit("Data coverage is insufficient for screening; refusing to run the backtest.")
           PY
           python -m rzp99.backtest_cli artifacts/xbtusdtm_1h.csv \
             --symbol XBTUSDTM \
