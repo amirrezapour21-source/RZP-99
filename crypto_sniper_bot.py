@@ -117,7 +117,7 @@ def scan(symbol):
     avg_body=sum(abs(c["close"]-c["open"]) for c in base)/len(base)
     avg_vol=sum(c["volume"] for c in base)/len(base)
     impulse_i=None
-    for i in range(len(m15)-5,max(-1,len(m15)-10),-1):
+    for i in range(len(m15)-4,max(-1,len(m15)-13),-1):
         c=m15[i]; d="LONG" if c["close"]>c["open"] else "SHORT"
         if d==side and abs(c["close"]-c["open"])>=1.25*avg_body and c["volume"]>=1.15*avg_vol:
             impulse_i=i; break
