@@ -130,29 +130,36 @@ class Signal:
     symbol:str; side:str; entry:float; stop:float; tp1:float; tp2:float; rr:float; risk:str
 
 def structure_targets(h1, side, entry, risk):
-    """Use confirmed 1H swing liquidity; keep the first target at least 2R away."""
+    """Return two real, confirmed 1H swing-liquidity targets or None.
+
+    Both targets must be in the trade direction and at least 2R from entry.
+    No synthetic R-multiple fallback is permitted.
+    """
+    if risk<=0 or side not in ("LONG","SHORT"):
+        return None
     levels=[]
     for i in range(2,len(h1)-2):
+        window=h1[i-2:i+3]
         if side=="LONG":
             level=h1[i]["high"]
-            if level>=max(x["high"] for x in h1[i-2:i+3]):
-                if level>=entry+2.0*risk:
-                    levels.append(level)
+            is_swing=level>=max(x["high"] for x in window)
+            is_ahead=level>entry
+            meets_rr=level>=entry+2.0*risk
         else:
             level=h1[i]["low"]
-            if level<=min(x["low"] for x in h1[i-2:i+3]):
-                if level<=entry-2.0*risk:
-                    levels.append(level)
-    if side=="LONG":
-        levels=sorted(set(levels))
-        tp1=levels[0] if levels else entry+2.5*risk
-        farther=[x for x in levels if x>tp1]
-        tp2=farther[0] if farther else max(entry+3.5*risk,tp1+0.5*risk)
-    else:
-        levels=sorted(set(levels),reverse=True)
-        tp1=levels[0] if levels else entry-2.5*risk
-        farther=[x for x in levels if x<tp1]
-        tp2=farther[0] if farther else min(entry-3.5*risk,tp1-0.5*risk)
+            is_swing=level<=min(x["low"] for x in window)
+            is_ahead=level<entry
+            meets_rr=level<=entry-2.0*risk
+        if is_swing and is_ahead and meets_rr:
+            levels.append(level)
+    levels=sorted(set(levels),reverse=(side=="SHORT"))
+    if len(levels)<2:
+        return None
+    tp1,tp2=levels[0],levels[1]
+    if side=="LONG" and not (entry<tp1<tp2):
+        return None
+    if side=="SHORT" and not (entry>tp1>tp2):
+        return None
     return tp1,tp2,abs(tp1-entry)/risk
 
 def scan(symbol):
@@ -190,7 +197,11 @@ def scan(symbol):
 
     if risk<=0:
         return None
-    tp1,tp2,rr=structure_targets(h1,side,entry,risk)
+    targets=structure_targets(h1,side,entry,risk)
+    if targets is None:
+        LOG.info("Rejected %s: fewer than two valid 1H swing-liquidity targets at or beyond 2R",symbol)
+        return None
+    tp1,tp2,rr=targets
     return Signal(symbol,side,entry,stop,tp1,tp2,rr,"MEDIUM")
 
 def format_signal(s):
@@ -260,7 +271,13 @@ def save_signal_state(state, sha):
 def candle_event(position, candle):
     side=position["side"]; high,low=candle["high"],candle["low"]
     if not position.get("entered"):
-        return ["ENTRY"] if (high>=position["entry"] if side=="LONG" else low<=position["entry"]) else []
+        entry_touched=(high>=position["entry"]) if side=="LONG" else (low<=position["entry"])
+        if not entry_touched:
+            return []
+        stop_touched=(low<=position["stop"]) if side=="LONG" else (high>=position["stop"])
+        # If entry and stop are both inside the same 15m candle, assume the
+        # adverse stop was hit after entry; never award an ambiguous target.
+        return ["ENTRY","SL"] if stop_touched else ["ENTRY"]
     stop=(low<=position["stop"]) if side=="LONG" else (high>=position["stop"])
     tp1=(high>=position["tp1"]) if side=="LONG" else (low<=position["tp1"])
     tp2=(high>=position["tp2"]) if side=="LONG" else (low<=position["tp2"])
@@ -300,29 +317,35 @@ def monitor_open_signals(state):
                     symbol=position["symbol"].replace("-", "/")
                     side=position["side"]
                     entry=position["entry"]
+                    message=None
                     if event=="ENTRY":
-                        position["entered"]=True
                         direction="🟢 LONG ACTIVE" if side=="LONG" else "🔴 SHORT ACTIVE"
-                        send(f"➕ ENTRY EXECUTED — {symbol}\n\n📍 Entry: {entry:.8g}\n{direction}\n\n🎯 TP1: {position['tp1']:.8g}\n🎯 TP2: {position['tp2']:.8g}\n🛑 SL: {position['stop']:.8g}")
+                        message=f"➕ ENTRY EXECUTED — {symbol}\n\n📍 Entry: {entry:.8g}\n{direction}\n\n🎯 TP1: {position['tp1']:.8g}\n🎯 TP2: {position['tp2']:.8g}\n🛑 SL: {position['stop']:.8g}"
                     elif event=="TP1":
-                        position["tp1_hit"]=True
                         move=((position["tp1"]-entry)/entry*100) if side=="LONG" else ((entry-position["tp1"])/entry*100)
-                        send(f"🏆 TP1 HIT — {symbol}\n\n{'🟢' if side=='LONG' else '🔴'} {side}\n✅ TP1 hit\n\n📈 Price Move: +{move:.2f}%")
+                        message=f"🏆 TP1 HIT — {symbol}\n\n{'🟢' if side=='LONG' else '🔴'} {side}\n✅ TP1 hit\n\n📈 Price Move: +{move:.2f}%"
                     elif event=="TP2":
-                        position["tp2_hit"]=True; position["closed"]=True
                         move=((position["tp2"]-entry)/entry*100) if side=="LONG" else ((entry-position["tp2"])/entry*100)
                         risk=abs(entry-position["stop"])
                         reward=abs(position["tp2"]-entry)
                         rr=reward/risk if risk else 0
-                        send(f"🏆 TP HIT — {symbol}\n\n{'🟢' if side=='LONG' else '🔴'} {side}\n✅ TP hit\n\n📈 Total Profit: +{move:.2f}%\n⚖️ Final R:R: 1:{rr:.2f}\n\n🟢 TRADE CLOSED")
+                        message=f"🏆 TP HIT — {symbol}\n\n{'🟢' if side=='LONG' else '🔴'} {side}\n✅ TP hit\n\n📈 Total Profit: +{move:.2f}%\n⚖️ Final R:R: 1:{rr:.2f}\n\n🟢 TRADE CLOSED"
                     elif event=="SL":
-                        position["closed"]=True
                         loss=(abs(entry-position["stop"])/entry*100) if entry else 0
-                        send(f"🛑 STOP LOSS HIT — {symbol}\n\n{'🟢' if side=='LONG' else '🔴'} {side}\n📍 Entry: {entry:.8g}\n🛑 SL: {position['stop']:.8g} ❌\n\n📉 Loss: -{loss:.2f}%\n\n🔴 TRADE CLOSED")
-                position["last_checked"]=bar["time"]; changed=True
+                        message=f"🛑 STOP LOSS HIT — {symbol}\n\n{'🟢' if side=='LONG' else '🔴'} {side}\n📍 Entry: {entry:.8g}\n🛑 SL: {position['stop']:.8g} ❌\n\n📉 Loss: -{loss:.2f}%\n\n🔴 TRADE CLOSED"
+                    if message is not None and not send(message):
+                        LOG.error("Event notification failed; state left unchanged for retry: %s %s",symbol,event)
+                        break
+                    if event=="ENTRY": position["entered"]=True
+                    elif event=="TP1": position["tp1_hit"]=True
+                    elif event=="TP2": position["tp2_hit"]=True; position["closed"]=True
+                    elif event=="SL": position["closed"]=True
+                else:
+                    position["last_checked"]=bar["time"]; changed=True
                 if position.get("closed"): break
         except Exception: LOG.exception("Signal monitoring failed: %s",position.get("symbol"))
     return changed
+
 
 def run_cycle(symbols):
     state,state_sha=load_signal_state()
