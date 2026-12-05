@@ -43,8 +43,19 @@ def candles(symbol, kind, seconds, limit=100):
             out.append(dict(time=ts,open=float(x[1]),close=float(x[2]),high=float(x[3]),low=float(x[4]),volume=float(x[5])))
     return out[-limit:]
 
+MIN_LISTING_AGE_DAYS=30
+
+def has_minimum_listing_history(symbol, now=None):
+    """Reject markets without at least 30 days of daily candle history."""
+    now=int(now or time.time())
+    cutoff=now-MIN_LISTING_AGE_DAYS*86400
+    history=candles(symbol,"1day",86400,limit=35)
+    if len(history)<MIN_LISTING_AGE_DAYS:
+        return False
+    return history[0]["time"]<=cutoff
+
 def active_symbols(limit=40):
-    """Select the most liquid USDT spot markets from KuCoin's 24h ticker."""
+    """Select the 40 highest-turnover eligible USDT markets, excluding listings under 30 days."""
     tickers=api(f"{API}/api/v1/market/allTickers").get("ticker",[])
     excluded=("2L","2S","3L","3S","5L","5S","UP","DOWN","BULL","BEAR")
     non_crypto_bases={"USDC","USDE","DAI","TUSD","FDUSD","PYUSD","USDD","USD1","USDG","EURC","EUR","NVDAX","NVDAON","QQQX","SPYX","SNDKX"}
@@ -63,7 +74,22 @@ def active_symbols(limit=40):
         if turnover>0:
             ranked.append((turnover,symbol))
     ranked.sort(reverse=True)
-    return [symbol for _,symbol in ranked[:max(1,int(limit))]]
+    selected=[]
+    target=max(1,int(limit))
+    # Check a wider liquidity-ranked pool so new listings do not reduce the
+    # eligible universe below 40 when older, liquid markets are available.
+    for _,symbol in ranked[:target*3]:
+        try:
+            if has_minimum_listing_history(symbol):
+                selected.append(symbol)
+                if len(selected)>=target:
+                    break
+            else:
+                LOG.info("Rejected %s: market has less than %s days of history",symbol,MIN_LISTING_AGE_DAYS)
+        except Exception as exc:
+            LOG.warning("Rejected %s: listing-age check unavailable: %s",symbol,exc)
+    LOG.info("Eligible high-volume USDT markets: %s/%s (minimum age: %s days)",len(selected),target,MIN_LISTING_AGE_DAYS)
+    return selected
 
 def ema(a,n):
     if len(a)<n: raise ValueError("Not enough candles")
