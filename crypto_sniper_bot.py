@@ -170,7 +170,7 @@ def scan(symbol):
 def format_signal(s):
     icon="🟢" if s.side=="LONG" else "🔴"
     return (f"📊 {s.symbol.replace('-', '/')} — SIGNAL\n\n{icon} Direction: {s.side}\n"
-      "📈 Strategy: Trend + Spike Pullback + Liquidity\n\n"
+      "📈 Strategy: 1H Trend + 15m Pullback + 1H Liquidity Targets\n\n"
       f"📍 Entry\n{s.entry:.8g}\n\n🛑 Stop Loss\n{s.stop:.8g}\n\n"
       f"🎯 Take Profit\nTP1 → {s.tp1:.8g}\nTP2 → {s.tp2:.8g}\n\n"
       f"⚖️ Risk/Reward\n1 : {s.rr:.2f}\n\n⚠️ Risk Level\n{s.risk}\n\n🏦 Exchange\nKuCoin")
