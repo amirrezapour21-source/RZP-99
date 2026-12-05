@@ -27,7 +27,7 @@ jobs:
           python-version: "3.11"
       - name: Run one live scan cycle
         env:
-          SYMBOLS: BTC-USDT,ETH-USDT,SOL-USDT,XRP-USDT
+          SCAN_TOP_N: "40"
           MAX_SPREAD_PCT: "0.12"
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
