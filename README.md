@@ -8,7 +8,7 @@ Simple **signal-only** KuCoin scanner. It never places trades.
 - Stop sits beyond the recent 8-candle 15m swing.
 - Markets with missing or wider-than-0.12% top-of-book spread are excluded.
 - A pending entry expires after 1 hour; only candles that begin after the signal timestamp are monitored for entry.
-- TP1 and TP2 must be two distinct confirmed 1H swing-liquidity levels in the trade direction, each at least 2R from entry. If two valid levels do not exist, the setup is rejected; synthetic R-multiple targets are never created.
+- TP1 and TP2 must be distinct confirmed 1H swing-liquidity levels in the trade direction. TP1 must be 2R–5R; TP2 must be at least 0.5R beyond TP1 and no farther than 8R. If these conditions are not met, the setup is rejected; synthetic R-multiple targets are never created.
 - News is a warning only; it does not stop the scan.
 - Signal-only: no orders are placed. A 2R target is a design floor, not a profit guarantee.
 
