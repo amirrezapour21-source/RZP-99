@@ -211,6 +211,52 @@ def spike_guard(bars, side):
         return False
     return True
 
+def supply_demand_retest(h4, side):
+    """Find a fresh 4H supply/demand base and require a first retest reaction."""
+    if len(h4)<30 or side not in ("LONG","SHORT"):
+        return None
+    atr=atr_value(h4[:-1],20)
+    if not atr or atr<=0:
+        return None
+    tolerance=0.15*atr
+    last=h4[-1]
+    first=max(22,len(h4)-35)
+    for departure_idx in range(len(h4)-2,first-1,-1):
+        base=h4[departure_idx-2:departure_idx]
+        departure=h4[departure_idx]
+        if len(base)!=2:
+            continue
+        base_high=max(x["high"] for x in base)
+        base_low=min(x["low"] for x in base)
+        if base_high-base_low>1.2*atr:
+            continue
+        body=departure["close"]-departure["open"]
+        if side=="LONG":
+            if body<atr or departure["close"]<=base_high:
+                continue
+            zone={"low":base_low,
+                  "high":max(max(x["open"],x["close"]) for x in base),
+                  "type":"DEMAND"}
+        else:
+            if body>-atr or departure["close"]>=base_low:
+                continue
+            zone={"low":min(min(x["open"],x["close"]) for x in base),
+                  "high":base_high,"type":"SUPPLY"}
+        if zone["high"]<=zone["low"]:
+            continue
+        revisited=any(candle["low"]<=zone["high"] and candle["high"]>=zone["low"]
+                      for candle in h4[departure_idx+1:-1])
+        if revisited:
+            continue
+        touched=last["low"]<=zone["high"]+tolerance and last["high"]>=zone["low"]
+        reaction=(last["close"]>zone["high"] and last["close"]>last["open"]) if side=="LONG" else (
+            last["close"]<zone["low"] and last["close"]<last["open"])
+        if touched and reaction:
+            zone["departure_index"]=departure_idx
+            return zone
+    return None
+
+
 def structure_targets(h1, side, entry, risk):
     """Return two distinct, practical 1H swing-liquidity targets or None.
 
@@ -282,6 +328,12 @@ def scan(symbol, allowed_side=None):
     if not spike_guard(h1,side) or not spike_guard(h4,side):
         LOG.info("Rejected %s: spike/late-trend protection",symbol)
         return None
+
+    zone=supply_demand_retest(h4,side)
+    if zone is None:
+        LOG.info("Rejected %s: no fresh 4H %s zone first-retest reaction",symbol, "demand" if side=="LONG" else "supply")
+        return None
+    LOG.info("%s confirmed 4H %s zone: %.8g-%.8g",symbol,zone["type"],zone["low"],zone["high"])
 
     # Sweep the previous 20-hour liquidity extreme, then close back inside it.
     sweep=h1[-1]; pool=h1[-21:-1]
