@@ -123,8 +123,8 @@ class BotTests(unittest.TestCase):
         for i in range(40):
             bars.append({"time":i*3600,"open":100.0,"close":100.1,"high":101.0,"low":99.0,"volume":100})
         # Two confirmed swing lows at the same liquidity level.
-        bars[10].update(low=98.0,open=99.0,close=99.2)
-        bars[20].update(low=98.05,open=99.0,close=99.2)
+        bars[15].update(low=98.0,open=99.0,close=99.2)
+        bars[25].update(low=98.05,open=99.0,close=99.2)
         bars[-1].update(low=97.0,open=97.5,close=99.0,high=100.0)
         result=bot.liquidity_sweep_reclaim(bars,"LONG")
         self.assertIsNotNone(result)
@@ -132,7 +132,7 @@ class BotTests(unittest.TestCase):
 
     def test_liquidity_sweep_rejects_single_unrepeated_low(self):
         bars=[{"time":i*3600,"open":100.0,"close":100.1,"high":101.0,"low":99.0,"volume":100} for i in range(40)]
-        bars[10].update(low=98.0)
+        bars[15].update(low=98.0)
         bars[-1].update(low=97.0,open=97.5,close=99.0)
         self.assertIsNone(bot.liquidity_sweep_reclaim(bars,"LONG"))
 
