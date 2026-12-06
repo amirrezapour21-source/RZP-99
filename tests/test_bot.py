@@ -118,6 +118,41 @@ class BotTests(unittest.TestCase):
         bars[34]={"open":100.2,"close":101.0,"high":101.5,"low":99.5,"volume":120}
         self.assertIsNone(bot.supply_demand_retest(bars,"LONG"))
 
+    def test_liquidity_sweep_requires_repeated_equal_lows_and_bullish_reclaim(self):
+        bars=[]
+        for i in range(40):
+            bars.append({"time":i*3600,"open":100.0,"close":100.1,"high":101.0,"low":99.0,"volume":100})
+        # Two confirmed swing lows at the same liquidity level.
+        bars[10].update(low=98.0,open=99.0,close=99.2)
+        bars[20].update(low=98.05,open=99.0,close=99.2)
+        bars[-1].update(low=97.0,open=97.5,close=99.0,high=100.0)
+        result=bot.liquidity_sweep_reclaim(bars,"LONG")
+        self.assertIsNotNone(result)
+        self.assertAlmostEqual(result["level"],98.025,places=2)
+
+    def test_liquidity_sweep_rejects_single_unrepeated_low(self):
+        bars=[{"time":i*3600,"open":100.0,"close":100.1,"high":101.0,"low":99.0,"volume":100} for i in range(40)]
+        bars[10].update(low=98.0)
+        bars[-1].update(low=97.0,open=97.5,close=99.0)
+        self.assertIsNone(bot.liquidity_sweep_reclaim(bars,"LONG"))
+
+    def test_structure_break_retest_requires_break_retest_and_continuation(self):
+        bars=[]
+        for i in range(20):
+            bars.append({"time":i*900,"open":99.0,"close":99.5,"high":100.0,"low":98.0,"volume":100})
+        bars[18].update(open=100.0,close=101.0,high=101.2,low=99.8)
+        bars[19].update(open=100.5,close=101.5,high=102.0,low=100.4)
+        after=18*900
+        self.assertTrue(bot.structure_break_retest(bars,"LONG",after))
+
+    def test_structure_break_retest_rejects_break_without_retest(self):
+        bars=[]
+        for i in range(20):
+            bars.append({"time":i*900,"open":99.0,"close":99.5,"high":100.0,"low":98.0,"volume":100})
+        bars[18].update(open=100.0,close=101.0,high=101.2,low=100.0)
+        bars[19].update(open=101.0,close=102.0,high=102.2,low=100.8)
+        self.assertFalse(bot.structure_break_retest(bars,"LONG",18*900))
+
     def test_structure_targets_use_next_swing_and_minimum_two_r(self):
         candles = [{"high": 103.0, "low": 90.0} for _ in range(10)]
         candles[4]["high"] = 106.0
