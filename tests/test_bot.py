@@ -145,6 +145,29 @@ class BotTests(unittest.TestCase):
         p={"side":"LONG","entry":100,"stop":98,"tp1":104,"tp2":106,"entered":True}
         self.assertEqual(bot.candle_event(p,{"high":107,"low":97}),["SL"])
 
+    def test_pending_long_entry_and_targets_in_same_candle_reports_all_events(self):
+        p={"side":"LONG","entry":100,"stop":98,"tp1":104,"tp2":106,"entered":False}
+        self.assertEqual(bot.candle_event(p,{"high":107,"low":99}),["ENTRY","TP1","TP2"])
+
+    def test_pending_short_entry_and_targets_in_same_candle_reports_all_events(self):
+        p={"side":"SHORT","entry":100,"stop":102,"tp1":96,"tp2":94,"entered":False}
+        self.assertEqual(bot.candle_event(p,{"high":101,"low":93}),["ENTRY","TP1","TP2"])
+
+    def test_pending_entry_stop_takes_priority_over_same_candle_targets(self):
+        p={"side":"LONG","entry":100,"stop":98,"tp1":104,"tp2":106,"entered":False}
+        self.assertEqual(bot.candle_event(p,{"high":107,"low":97}),["ENTRY","SL"])
+
+    def test_monitor_does_not_advance_past_candle_when_notification_fails(self):
+        p={"symbol":"BTC-USDT","side":"LONG","entry":100,"stop":98,"tp1":104,"tp2":106,
+           "entered":False,"tp1_hit":False,"tp2_hit":False,"closed":False,
+           "created_at":1000,"last_checked":900}
+        bars=[{"time":1800,"high":105,"low":99}]
+        with patch.object(bot,"candles",return_value=bars), patch.object(bot,"send",side_effect=[True,False]):
+            self.assertTrue(bot.monitor_open_signals({"BTC-USDT:LONG:1000":p}))
+        self.assertTrue(p["entered"])
+        self.assertFalse(p["tp1_hit"])
+        self.assertEqual(p["last_checked"],900)
+
     def test_pending_entry_and_stop_in_same_candle_reports_entry_then_stop(self):
         p={"side":"SHORT","entry":100,"stop":102,"tp1":96,"tp2":94,"entered":False}
         self.assertEqual(bot.candle_event(p,{"high":103,"low":99}),["ENTRY","SL"])
