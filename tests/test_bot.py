@@ -84,6 +84,40 @@ class BotTests(unittest.TestCase):
         with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN":"123:abc", "TELEGRAM_CHAT_ID":"456"}):
             self.assertTrue(bot.send("test signal"))
 
+    def test_demand_zone_requires_fresh_first_retest_and_bullish_reaction(self):
+        bars=[{"open":100.0,"close":100.5,"high":101.0,"low":99.0,"volume":100} for _ in range(35)]
+        bars[30]={"open":99.0,"close":99.5,"high":100.5,"low":98.5,"volume":100}
+        bars[31]={"open":99.2,"close":99.7,"high":100.4,"low":98.7,"volume":100}
+        bars[32]={"open":100.0,"close":104.0,"high":104.5,"low":99.8,"volume":150}
+        bars[33]={"open":103.0,"close":103.5,"high":104.0,"low":102.5,"volume":100}
+        bars[34]={"open":100.2,"close":101.0,"high":101.5,"low":99.5,"volume":120}
+        zone=bot.supply_demand_retest(bars,"LONG")
+        self.assertIsNotNone(zone)
+        self.assertEqual(zone["type"],"DEMAND")
+        self.assertLessEqual(zone["low"],98.7)
+        self.assertGreater(zone["high"],zone["low"])
+
+    def test_supply_zone_requires_fresh_first_retest_and_bearish_reaction(self):
+        bars=[{"open":100.5,"close":100.0,"high":101.0,"low":99.0,"volume":100} for _ in range(35)]
+        bars[30]={"open":100.5,"close":100.0,"high":101.5,"low":99.5,"volume":100}
+        bars[31]={"open":100.3,"close":99.9,"high":101.3,"low":99.6,"volume":100}
+        bars[32]={"open":100.0,"close":96.0,"high":100.2,"low":95.5,"volume":150}
+        bars[33]={"open":97.0,"close":96.5,"high":97.5,"low":96.0,"volume":100}
+        bars[34]={"open":99.8,"close":99.0,"high":100.5,"low":98.5,"volume":120}
+        zone=bot.supply_demand_retest(bars,"SHORT")
+        self.assertIsNotNone(zone)
+        self.assertEqual(zone["type"],"SUPPLY")
+        self.assertGreater(zone["high"],zone["low"])
+
+    def test_supply_demand_zone_rejects_already_retested_zone(self):
+        bars=[{"open":100.0,"close":100.5,"high":101.0,"low":99.0,"volume":100} for _ in range(35)]
+        bars[30]={"open":99.0,"close":99.5,"high":100.5,"low":98.5,"volume":100}
+        bars[31]={"open":99.2,"close":99.7,"high":100.4,"low":98.7,"volume":100}
+        bars[32]={"open":100.0,"close":104.0,"high":104.5,"low":99.8,"volume":150}
+        bars[33]={"open":101.0,"close":101.5,"high":102.0,"low":99.5,"volume":100}
+        bars[34]={"open":100.2,"close":101.0,"high":101.5,"low":99.5,"volume":120}
+        self.assertIsNone(bot.supply_demand_retest(bars,"LONG"))
+
     def test_structure_targets_use_next_swing_and_minimum_two_r(self):
         candles = [{"high": 103.0, "low": 90.0} for _ in range(10)]
         candles[4]["high"] = 106.0
