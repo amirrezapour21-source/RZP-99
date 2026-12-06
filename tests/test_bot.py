@@ -235,5 +235,26 @@ class BotTests(unittest.TestCase):
         state["BTC-USDT:LONG:100"]["closed"]=True
         self.assertFalse(bot.has_active_signal(state,"BTC-USDT"))
 
+
+    def test_daily_signal_count_includes_closed_signals_and_resets_by_utc_day(self):
+        today=int(bot.datetime(2026,12,6,tzinfo=bot.timezone.utc).timestamp())
+        state={
+            "A":{"symbol":"A-USDT","created_at":today,"closed":True},
+            "B":{"symbol":"B-USDT","created_at":today+60,"closed":False},
+            "C":{"symbol":"C-USDT","created_at":today-86400,"closed":False},
+        }
+        self.assertEqual(bot.daily_signal_count(state,now=today+120),2)
+
+    def test_market_regime_rejects_daily_four_hour_disagreement(self):
+        rising=[{"open":i+1,"close":i+2,"high":i+3,"low":i,"volume":100} for i in range(80)]
+        falling=[{"open":100-i,"close":99-i,"high":101-i,"low":98-i,"volume":100} for i in range(80)]
+        with patch.object(bot,"candles",side_effect=[rising,falling]):
+            self.assertIsNone(bot.market_regime())
+
+    def test_spike_guard_rejects_fresh_large_range_candle(self):
+        bars=[{"open":100,"close":100.1,"high":100.5,"low":99.5} for _ in range(30)]
+        bars[-1]={"open":100,"close":103,"high":104,"low":99}
+        self.assertFalse(bot.spike_guard(bars,"LONG"))
+
 if __name__ == "__main__":
     unittest.main()
