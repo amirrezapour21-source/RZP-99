@@ -119,6 +119,28 @@ class BotTests(unittest.TestCase):
         p["tp1_hit"]=True
         self.assertEqual(bot.candle_event(p,{"high":107,"low":101}),["TP2"])
 
+
+    def test_structure_targets_rejects_near_duplicate_swing_levels(self):
+        candles=[{"high":103.0,"low":90.0} for _ in range(12)]
+        candles[3]["high"]=104.0
+        candles[7]["high"]=104.2
+        self.assertIsNone(bot.structure_targets(candles,"LONG",100.0,2.0))
+
+    def test_structure_targets_skips_near_level_and_uses_next_distinct_swing(self):
+        candles=[{"high":103.0,"low":90.0} for _ in range(14)]
+        candles[3]["high"]=104.0
+        candles[7]["high"]=104.2
+        candles[10]["high"]=106.0
+        tp1,tp2,rr=bot.structure_targets(candles,"LONG",100.0,2.0)
+        self.assertEqual((tp1,tp2),(104.0,106.0))
+        self.assertEqual(rr,2.0)
+
+    def test_structure_targets_rejects_tp1_beyond_five_r(self):
+        candles=[{"high":103.0,"low":90.0} for _ in range(12)]
+        candles[3]["high"]=117.0
+        candles[8]["high"]=120.0
+        self.assertIsNone(bot.structure_targets(candles,"LONG",100.0,2.0))
+
     def test_candle_event_prioritizes_stop_on_ambiguous_candle(self):
         p={"side":"LONG","entry":100,"stop":98,"tp1":104,"tp2":106,"entered":True}
         self.assertEqual(bot.candle_event(p,{"high":107,"low":97}),["SL"])
