@@ -160,6 +160,8 @@ class Signal:
     score:float=0.0
 
 MAX_SIGNALS_PER_UTC_DAY=5
+MAX_ACTIVE_POSITIONS_PER_SIDE=2
+MAX_DAILY_STOP_LOSSES=2
 SPIKE_RANGE_ATR=1.8
 MAX_EMA_EXTENSION_ATR=1.5
 
@@ -535,8 +537,12 @@ def monitor_open_signals(state):
                         break
                     if event=="ENTRY": position["entered"]=True; changed=True
                     elif event=="TP1": position["tp1_hit"]=True; changed=True
-                    elif event=="TP2": position["tp2_hit"]=True; position["closed"]=True; changed=True
-                    elif event=="SL": position["closed"]=True; changed=True
+                    elif event=="TP2":
+                        position["tp2_hit"]=True; position["closed"]=True
+                        position["close_reason"]="take_profit_2"; position["closed_at"]=bar["time"]; changed=True
+                    elif event=="SL":
+                        position["closed"]=True; position["close_reason"]="stop_loss"
+                        position["closed_at"]=bar["time"]; changed=True
                 if notification_failed:
                     # Do not advance the candle cursor; retry this exact event next cycle.
                     break
@@ -574,6 +580,32 @@ def daily_signal_count(state, now=None):
                if p.get("symbol") and int(p.get("created_at") or 0)>0
                and datetime.fromtimestamp(int(p["created_at"]),timezone.utc).date()==today)
 
+def active_position_count(state, side):
+    """Count all pending and entered, non-closed positions in one direction."""
+    return sum(1 for p in state.values()
+               if not p.get("closed") and p.get("side")==side)
+
+
+def daily_stop_loss_count(state, now=None):
+    """Count today's confirmed stop-outs, including legacy records without close_reason."""
+    now=int(now or time.time())
+    today=datetime.fromtimestamp(now,timezone.utc).date()
+    count=0
+    for p in state.values():
+        if not p.get("symbol") or not p.get("closed") or not p.get("entered"):
+            continue
+        # Older state records predate explicit close metadata. TP2 closes are
+        # identifiable by tp2_hit; cancelled pending signals are not losses.
+        is_stop=(p.get("close_reason")=="stop_loss" or
+                 (not p.get("close_reason") and not p.get("tp2_hit") and not p.get("cancelled")))
+        if not is_stop:
+            continue
+        stamp=int(p.get("closed_at") or p.get("last_checked") or p.get("created_at") or 0)
+        if stamp>0 and datetime.fromtimestamp(stamp,timezone.utc).date()==today:
+            count+=1
+    return count
+
+
 def run_cycle(symbols):
     state,state_sha=load_signal_state()
     changed=deduplicate_active_signals(state)
@@ -585,13 +617,21 @@ def run_cycle(symbols):
 
     issued=daily_signal_count(state)
     slots=max(0,MAX_SIGNALS_PER_UTC_DAY-issued)
+    losses=daily_stop_loss_count(state)
     LOG.info("Daily signal limit: %s/%s already issued; remaining slots=%s",issued,MAX_SIGNALS_PER_UTC_DAY,slots)
-    if slots:
+    LOG.info("Daily stop-loss circuit breaker: %s/%s",losses,MAX_DAILY_STOP_LOSSES)
+    if losses>=MAX_DAILY_STOP_LOSSES:
+        LOG.warning("New signals blocked for the rest of this UTC day after %s stop-losses",losses)
+    elif slots:
         regime=market_regime()
         if regime is None:
             LOG.info("No signals: BTC market regime is mixed/flat; waiting for alignment")
         else:
-            LOG.info("BTC regime confirmed: %s; scanning all markets before ranking candidates",regime)
+            active_same_side=active_position_count(state,regime)
+            side_slots=max(0,MAX_ACTIVE_POSITIONS_PER_SIDE-active_same_side)
+            LOG.info("BTC regime confirmed: %s; active same-side positions=%s/%s; scanning markets",regime,active_same_side,MAX_ACTIVE_POSITIONS_PER_SIDE)
+            if side_slots<=0:
+                LOG.warning("New %s signals blocked: same-direction exposure cap reached",regime)
             candidates=[]
             for symbol in symbols:
                 try:
@@ -603,8 +643,8 @@ def run_cycle(symbols):
                 except Exception:
                     LOG.exception("Scan failed: %s",symbol)
             candidates.sort(key=lambda x:x.score,reverse=True)
-            selected=candidates[:slots]
-            LOG.info("Qualified candidates=%s; selected best=%s",len(candidates),len(selected))
+            selected=candidates[:min(slots,side_slots)]
+            LOG.info("Qualified candidates=%s; selected best=%s (daily slots=%s, same-side capacity=%s)",len(candidates),len(selected),slots,side_slots)
             for s in selected:
                 if send(format_signal(s)):
                     created=int(time.time())
