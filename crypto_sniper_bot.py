@@ -306,6 +306,74 @@ def structure_targets(h1, side, entry, risk):
         return None
     return tp1,tp2,tp1_r
 
+def liquidity_sweep_reclaim(h1, side):
+    """Require a stop-hunt through a repeatedly tested 1H liquidity pool, then reclaim."""
+    if len(h1)<35 or side not in ("LONG","SHORT"):
+        return None
+    atr=atr_value(h1[:-1],20)
+    if not atr or atr<=0:
+        return None
+    history=h1[-31:-1]
+    pivots=[]
+    for i in range(2,len(history)-2):
+        level=history[i]["high"] if side=="SHORT" else history[i]["low"]
+        is_pivot=(level>=max(x["high"] for x in history[i-2:i+3])) if side=="SHORT" else (
+            level<=min(x["low"] for x in history[i-2:i+3]))
+        if is_pivot:
+            pivots.append(level)
+    tolerance=0.12*atr
+    pools=[]
+    for level in pivots:
+        cluster=[x for x in pivots if abs(x-level)<=tolerance]
+        if len(cluster)>=2:
+            pools.append(sum(cluster)/len(cluster))
+    if not pools:
+        return None
+    pool_level=max(pools) if side=="SHORT" else min(pools)
+    last=h1[-1]
+    swept=(last["high"]>pool_level+0.03*atr and last["close"]<pool_level and
+           last["close"]<last["open"]) if side=="SHORT" else (
+           last["low"]<pool_level-0.03*atr and last["close"]>pool_level and
+           last["close"]>last["open"])
+    return {"level":pool_level,"extreme":last["high"] if side=="SHORT" else last["low"]} if swept else None
+
+
+def structure_break_retest(bars, side, after_time):
+    """Require post-sweep structure break, retest of the broken level, then continuation."""
+    post=[b for b in bars if b["time"]>=after_time]
+    prior=[b for b in bars if b["time"]<after_time]
+    if len(prior)<8 or len(post)<3:
+        return False
+    atr=atr_value(bars[:-1],20)
+    if not atr or atr<=0:
+        return False
+    tolerance=0.12*atr
+    # Use the most recent confirmed structure level before the liquidity sweep.
+    reference=prior[-12:]
+    level=max(x["high"] for x in reference) if side=="LONG" else min(x["low"] for x in reference)
+    for i in range(len(post)-2):
+        brk=post[i]
+        broke=brk["close"]>level if side=="LONG" else brk["close"]<level
+        if not broke:
+            continue
+        for j in range(i+1,len(post)-1):
+            retest=post[j]
+            touched=(retest["low"]<=level+tolerance and retest["low"]>=level-tolerance and
+                     retest["close"]>level) if side=="LONG" else (
+                     retest["high"]>=level-tolerance and retest["high"]<=level+tolerance and
+                     retest["close"]<level)
+            directional=(retest["close"]>retest["open"]) if side=="LONG" else (
+                retest["close"]<retest["open"])
+            if not (touched and directional):
+                continue
+            confirm=post[-1]
+            continued=(confirm["close"]>retest["high"] and confirm["close"]>confirm["open"]) if side=="LONG" else (
+                confirm["close"]<retest["low"] and confirm["close"]<confirm["open"])
+            if continued:
+                return True
+    return False
+
+
 def scan(symbol, allowed_side=None):
     """HTF-aligned liquidity sweep/reclaim with 15m structure and volume confirmation."""
     d1=candles(symbol,"1day",86400,limit=80)
@@ -337,28 +405,23 @@ def scan(symbol, allowed_side=None):
         return None
     LOG.info("%s confirmed 4H %s zone: %.8g-%.8g",symbol,zone["type"],zone["low"],zone["high"])
 
-    # Sweep the previous 20-hour liquidity extreme, then close back inside it.
-    sweep=h1[-1]; pool=h1[-21:-1]
-    if len(pool)<20: return None
-    prior_high=max(x["high"] for x in pool); prior_low=min(x["low"] for x in pool)
-    if side=="LONG":
-        swept=sweep["low"]<prior_low and sweep["close"]>prior_low and sweep["close"]>sweep["open"]
-        sweep_extreme=sweep["low"]
-    else:
-        swept=sweep["high"]>prior_high and sweep["close"]<prior_high and sweep["close"]<sweep["open"]
-        sweep_extreme=sweep["high"]
-    if not swept:
-        LOG.info("Rejected %s: no 1H liquidity sweep and reclaim",symbol)
+    # First require a genuine stop-hunt through a repeatedly tested 1H liquidity pool.
+    sweep=liquidity_sweep_reclaim(h1,side)
+    if sweep is None:
+        LOG.info("Rejected %s: no 1H equal-high/low liquidity sweep and reclaim",symbol)
         return None
 
-    # Confirm the reclaim with a 15m break and meaningful volume.
-    last=m15[-1]; previous=m15[-2]
+    # Then require the full sequence: 15m structure break -> retest -> continuation.
+    if not structure_break_retest(m15,side,sweep_time:=h1[-1]["time"]+3600):
+        LOG.info("Rejected %s: no post-sweep 15m break/retest/continuation sequence",symbol)
+        return None
+    last=m15[-1]
     prior_volumes=[x["volume"] for x in m15[-21:-1]]
     median_volume=sorted(prior_volumes)[len(prior_volumes)//2] if prior_volumes else 0
-    confirmed=(last["close"]>last["open"] and last["close"]>previous["high"]) if side=="LONG" else (last["close"]<last["open"] and last["close"]<previous["low"])
-    if not confirmed or median_volume<=0 or last["volume"]<1.1*median_volume:
-        LOG.info("Rejected %s: no 15m structure/volume confirmation after sweep",symbol)
+    if median_volume<=0 or last["volume"]<1.1*median_volume:
+        LOG.info("Rejected %s: continuation volume below 1.1x median",symbol)
         return None
+    sweep_extreme=sweep["extreme"]
 
     entry=last["close"]; m15_atr=atr_value(m15,20)
     if not m15_atr: return None
