@@ -317,8 +317,8 @@ def liquidity_sweep_reclaim(h1, side):
     pivots=[]
     for i in range(2,len(history)-2):
         level=history[i]["high"] if side=="SHORT" else history[i]["low"]
-        is_pivot=(level>=max(x["high"] for x in history[i-2:i+3])) if side=="SHORT" else (
-            level<=min(x["low"] for x in history[i-2:i+3]))
+        is_pivot=(level>max(x["high"] for k,x in enumerate(history[i-2:i+3]) if k!=2)) if side=="SHORT" else (
+            level<min(x["low"] for k,x in enumerate(history[i-2:i+3]) if k!=2))
         if is_pivot:
             pivots.append(level)
     tolerance=0.12*atr
@@ -344,7 +344,7 @@ def structure_break_retest(bars, side, after_time):
     prior=[b for b in bars if b["time"]<after_time]
     if len(prior)<8 or len(post)<3:
         return False
-    atr=atr_value(bars[:-1],20)
+    atr=atr_value(bars,20)
     if not atr or atr<=0:
         return False
     tolerance=0.12*atr
