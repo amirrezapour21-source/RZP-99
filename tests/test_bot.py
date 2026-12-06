@@ -290,5 +290,45 @@ class BotTests(unittest.TestCase):
         bars[-1]={"open":100,"close":103,"high":104,"low":99}
         self.assertFalse(bot.spike_guard(bars,"LONG"))
 
+
+    def test_active_position_count_includes_pending_and_entered_but_not_closed(self):
+        state={
+            "A":{"side":"SHORT","closed":False,"entered":False},
+            "B":{"side":"SHORT","closed":False,"entered":True},
+            "C":{"side":"SHORT","closed":True,"entered":True},
+            "D":{"side":"LONG","closed":False,"entered":True},
+        }
+        self.assertEqual(bot.active_position_count(state,"SHORT"),2)
+        self.assertEqual(bot.active_position_count(state,"LONG"),1)
+
+    def test_daily_stop_loss_count_counts_legacy_and_explicit_stops_only(self):
+        today=int(bot.datetime(2026,12,6,tzinfo=bot.timezone.utc).timestamp())
+        state={
+            "A":{"symbol":"A-USDT","side":"SHORT","closed":True,"entered":True,
+                 "last_checked":today+900},
+            "B":{"symbol":"B-USDT","side":"LONG","closed":True,"entered":True,
+                 "close_reason":"stop_loss","closed_at":today+1800},
+            "C":{"symbol":"C-USDT","closed":True,"entered":True,"tp2_hit":True,
+                 "last_checked":today+900},
+            "D":{"symbol":"D-USDT","closed":True,"entered":False,"cancelled":True,
+                 "last_checked":today+900},
+            "E":{"symbol":"E-USDT","closed":False,"entered":True,
+                 "close_reason":"stop_loss","last_checked":today+900},
+            "F":{"symbol":"F-USDT","closed":True,"entered":True,
+                 "close_reason":"stop_loss","closed_at":today-86400},
+        }
+        self.assertEqual(bot.daily_stop_loss_count(state,now=today+3600),2)
+
+    def test_stop_loss_event_persists_reason_and_candle_close_time(self):
+        p={"symbol":"BTC-USDT","side":"SHORT","entry":100,"stop":102,"tp1":96,"tp2":94,
+           "entered":True,"tp1_hit":False,"tp2_hit":False,"closed":False,
+           "created_at":1000,"last_checked":900}
+        bars=[{"time":1800,"high":103,"low":99}]
+        state={"BTC-USDT:SHORT:1000":p}
+        with patch.object(bot,"candles",return_value=bars), patch.object(bot,"send",return_value=True):
+            self.assertTrue(bot.monitor_open_signals(state))
+        self.assertEqual(p["close_reason"],"stop_loss")
+        self.assertEqual(p["closed_at"],1800)
+
 if __name__ == "__main__":
     unittest.main()
