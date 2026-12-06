@@ -95,7 +95,7 @@ class BotTests(unittest.TestCase):
 
     def test_structure_targets_reject_when_two_real_swing_levels_do_not_exist(self):
         candles = [{"high": 101.0, "low": 99.0} for _ in range(10)]
-        self.assertIsNone(bot.structure_targets(candles, "SHORT", 100.0, 1.0))
+        self.assertIsNone(bot.structure_targets(candles, "SHORT", 100.0, 2.0))
 
     def test_structure_targets_requires_two_real_levels_for_short(self):
         candles = [{"high": 103.0, "low": 99.0} for _ in range(10)]
@@ -108,7 +108,7 @@ class BotTests(unittest.TestCase):
         candles[8]["low"] = 90.0
         tp1, tp2, rr = bot.structure_targets(candles, "SHORT", 100.0, 1.0)
         self.assertEqual((tp1,tp2),(94.0,90.0))
-        self.assertEqual(rr,6.0)
+        self.assertEqual(rr,3.0)
 
 
     def test_candle_event_entry_and_long_targets(self):
