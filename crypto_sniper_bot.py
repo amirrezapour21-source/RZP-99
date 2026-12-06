@@ -318,9 +318,16 @@ def candle_event(position, candle):
         if not entry_touched:
             return []
         stop_touched=(low<=position["stop"]) if side=="LONG" else (high>=position["stop"])
-        # If entry and stop are both inside the same 15m candle, assume the
-        # adverse stop was hit after entry; never award an ambiguous target.
-        return ["ENTRY","SL"] if stop_touched else ["ENTRY"]
+        # Stop has priority when entry and stop are touched in one candle.
+        if stop_touched:
+            return ["ENTRY","SL"]
+        # The same candle may continue through one or both targets after entry.
+        tp1=(high>=position["tp1"]) if side=="LONG" else (low<=position["tp1"])
+        tp2=(high>=position["tp2"]) if side=="LONG" else (low<=position["tp2"])
+        events=["ENTRY"]
+        if tp1: events.append("TP1")
+        if tp2: events.append("TP2")
+        return events
     stop=(low<=position["stop"]) if side=="LONG" else (high>=position["stop"])
     tp1=(high>=position["tp1"]) if side=="LONG" else (low<=position["tp1"])
     tp2=(high>=position["tp2"]) if side=="LONG" else (low<=position["tp2"])
@@ -372,6 +379,7 @@ def monitor_open_signals(state):
                     else:
                         LOG.error("Signal expiry notification failed; state left unchanged: %s",symbol)
                     break
+                notification_failed=False
                 for event in candle_event(position,bar):
                     symbol=position["symbol"].replace("-", "/")
                     side=position["side"]
@@ -393,14 +401,17 @@ def monitor_open_signals(state):
                         loss=(abs(entry-position["stop"])/entry*100) if entry else 0
                         message=f"🛑 STOP LOSS HIT — {symbol}\n\n{'🟢' if side=='LONG' else '🔴'} {side}\n📍 Entry: {entry:.8g}\n🛑 SL: {position['stop']:.8g} ❌\n\n📉 Loss: -{loss:.2f}%\n\n🔴 TRADE CLOSED"
                     if message is not None and not send(message):
-                        LOG.error("Event notification failed; state left unchanged for retry: %s %s",symbol,event)
+                        LOG.error("Event notification failed; candle cursor retained for retry: %s %s",symbol,event)
+                        notification_failed=True
                         break
                     if event=="ENTRY": position["entered"]=True; changed=True
                     elif event=="TP1": position["tp1_hit"]=True; changed=True
                     elif event=="TP2": position["tp2_hit"]=True; position["closed"]=True; changed=True
                     elif event=="SL": position["closed"]=True; changed=True
-                else:
-                    position["last_checked"]=bar["time"]; changed=True
+                if notification_failed:
+                    # Do not advance the candle cursor; retry this exact event next cycle.
+                    break
+                position["last_checked"]=bar["time"]; changed=True
                 if position.get("closed"): break
         except Exception: LOG.exception("Signal monitoring failed: %s",position.get("symbol"))
     return changed
