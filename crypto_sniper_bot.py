@@ -46,6 +46,9 @@ def candles(symbol, kind, seconds, limit=100):
 MIN_LISTING_AGE_DAYS=30
 MAX_SPREAD_PCT_DEFAULT=0.12
 ENTRY_TTL_SECONDS=4*15*60
+MIN_TARGET_GAP_R=0.5
+MAX_TP1_R=5.0
+MAX_TP2_R=8.0
 
 def has_minimum_listing_history(symbol, now=None):
     """Reject markets without at least 30 days of daily candle history."""
@@ -156,10 +159,11 @@ class Signal:
     symbol:str; side:str; entry:float; stop:float; tp1:float; tp2:float; rr:float; risk:str
 
 def structure_targets(h1, side, entry, risk):
-    """Return two real, confirmed 1H swing-liquidity targets or None.
+    """Return two distinct, practical 1H swing-liquidity targets or None.
 
-    Both targets must be in the trade direction and at least 2R from entry.
-    No synthetic R-multiple fallback is permitted.
+    Both targets must be real pivots in the trade direction. TP1 must be
+    between 2R and 5R; TP2 must be no farther than 8R and at least 0.5R
+    beyond TP1. No synthetic R-multiple fallback is permitted.
     """
     if risk<=0 or side not in ("LONG","SHORT"):
         return None
@@ -170,23 +174,36 @@ def structure_targets(h1, side, entry, risk):
             level=h1[i]["high"]
             is_swing=level>=max(x["high"] for x in window)
             is_ahead=level>entry
-            meets_rr=level>=entry+2.0*risk
+            distance_r=(level-entry)/risk
         else:
             level=h1[i]["low"]
             is_swing=level<=min(x["low"] for x in window)
             is_ahead=level<entry
-            meets_rr=level<=entry-2.0*risk
-        if is_swing and is_ahead and meets_rr:
+            distance_r=(entry-level)/risk
+        if is_swing and is_ahead and 2.0<=distance_r<=MAX_TP2_R:
             levels.append(level)
     levels=sorted(set(levels),reverse=(side=="SHORT"))
-    if len(levels)<2:
+    if not levels:
         return None
-    tp1,tp2=levels[0],levels[1]
+    tp1=levels[0]
+    tp1_r=abs(tp1-entry)/risk
+    if not 2.0<=tp1_r<=MAX_TP1_R:
+        return None
+    min_gap=MIN_TARGET_GAP_R*risk
+    farther=[x for x in levels[1:]
+             if (x-tp1)>=min_gap if side=="LONG"] if side=="LONG" else [
+                 x for x in levels[1:] if (tp1-x)>=min_gap]
+    if not farther:
+        return None
+    tp2=farther[0]
+    tp2_r=abs(tp2-entry)/risk
+    if tp2_r>MAX_TP2_R:
+        return None
     if side=="LONG" and not (entry<tp1<tp2):
         return None
     if side=="SHORT" and not (entry>tp1>tp2):
         return None
-    return tp1,tp2,abs(tp1-entry)/risk
+    return tp1,tp2,tp1_r
 
 def scan(symbol):
     """1H trend + 15m EMA pullback; exits target the next 1H liquidity zones."""
