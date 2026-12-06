@@ -138,19 +138,21 @@ class BotTests(unittest.TestCase):
 
     def test_structure_break_retest_requires_break_retest_and_continuation(self):
         bars=[]
-        for i in range(20):
+        for i in range(21):
             bars.append({"time":i*900,"open":99.0,"close":99.5,"high":100.0,"low":98.0,"volume":100})
         bars[18].update(open=100.0,close=101.0,high=101.2,low=99.8)
-        bars[19].update(open=100.5,close=101.5,high=102.0,low=100.4)
+        bars[19].update(open=100.0,close=100.4,high=100.5,low=99.95)
+        bars[20].update(open=100.6,close=101.0,high=101.2,low=100.4)
         after=18*900
         self.assertTrue(bot.structure_break_retest(bars,"LONG",after))
 
     def test_structure_break_retest_rejects_break_without_retest(self):
         bars=[]
-        for i in range(20):
+        for i in range(21):
             bars.append({"time":i*900,"open":99.0,"close":99.5,"high":100.0,"low":98.0,"volume":100})
         bars[18].update(open=100.0,close=101.0,high=101.2,low=100.0)
         bars[19].update(open=101.0,close=102.0,high=102.2,low=100.8)
+        bars[20].update(open=102.0,close=103.0,high=103.2,low=101.8)
         self.assertFalse(bot.structure_break_retest(bars,"LONG",18*900))
 
     def test_structure_targets_use_next_swing_and_minimum_two_r(self):
