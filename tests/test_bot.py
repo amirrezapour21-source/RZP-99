@@ -106,7 +106,7 @@ class BotTests(unittest.TestCase):
         candles = [{"high": 103.0, "low": 99.0} for _ in range(12)]
         candles[3]["low"] = 94.0
         candles[8]["low"] = 90.0
-        tp1, tp2, rr = bot.structure_targets(candles, "SHORT", 100.0, 1.0)
+        tp1, tp2, rr = bot.structure_targets(candles, "SHORT", 100.0, 2.0)
         self.assertEqual((tp1,tp2),(94.0,90.0))
         self.assertEqual(rr,3.0)
 
