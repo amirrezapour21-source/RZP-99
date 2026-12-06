@@ -157,6 +157,59 @@ def news_gate():
 @dataclass
 class Signal:
     symbol:str; side:str; entry:float; stop:float; tp1:float; tp2:float; rr:float; risk:str
+    score:float=0.0
+
+MAX_SIGNALS_PER_UTC_DAY=5
+SPIKE_RANGE_ATR=1.8
+MAX_EMA_EXTENSION_ATR=1.5
+
+def market_regime():
+    """Only permit trades when BTC daily and 4H trend agree and have directional slope."""
+    d1=candles("BTC-USDT","1day",86400,limit=80)
+    h4=candles("BTC-USDT","4hour",14400,limit=100)
+    if len(d1)<55 or len(h4)<55:
+        LOG.warning("Market regime unavailable: insufficient BTC higher-timeframe history")
+        return None
+    def direction(bars):
+        closes=[x["close"] for x in bars]
+        fast,slow=ema(closes,20),ema(closes,50)
+        prior_fast=ema(closes[:-3],20)
+        if fast>slow and closes[-1]>fast and fast>prior_fast: return "LONG"
+        if fast<slow and closes[-1]<fast and fast<prior_fast: return "SHORT"
+        return None
+    daily=direction(d1); four_hour=direction(h4)
+    if daily is None or daily!=four_hour:
+        LOG.info("No trade: BTC daily and 4H regimes are not aligned (D1=%s, H4=%s)",daily,four_hour)
+        return None
+    return daily
+
+def atr_value(bars, period=20):
+    if len(bars)<period+1: return None
+    ranges=[]
+    for i in range(1,len(bars)):
+        c=bars[i]; prev=bars[i-1]["close"]
+        ranges.append(max(c["high"]-c["low"],abs(c["high"]-prev),abs(c["low"]-prev)))
+    return sum(ranges[-period:])/period
+
+def spike_guard(bars, side):
+    """Reject fresh spike candles and never fade a recent high-range impulse."""
+    if len(bars)<25: return False
+    atr=atr_value(bars[:-1],20)
+    if not atr or atr<=0: return False
+    last=bars[-1]
+    if last["high"]-last["low"]>=SPIKE_RANGE_ATR*atr or abs(last["close"]-last["open"])>=1.3*atr:
+        LOG.info("Rejected: fresh volatility spike; no entry against/into spike")
+        return False
+    for c in bars[-3:-1]:
+        if c["high"]-c["low"]>=SPIKE_RANGE_ATR*atr:
+            impulse="LONG" if c["close"]>c["open"] else "SHORT"
+            LOG.info("Rejected: post-spike cooldown (%s impulse; candidate %s)",impulse,side)
+            return False
+    closes=[x["close"] for x in bars]
+    if abs(last["close"]-ema(closes,20))>MAX_EMA_EXTENSION_ATR*atr:
+        LOG.info("Rejected: price is extended from 1H mean; late-trend entry")
+        return False
+    return True
 
 def structure_targets(h1, side, entry, risk):
     """Return two distinct, practical 1H swing-liquidity targets or None.
@@ -205,47 +258,71 @@ def structure_targets(h1, side, entry, risk):
         return None
     return tp1,tp2,tp1_r
 
-def scan(symbol):
-    """1H trend + 15m EMA pullback; exits target the next 1H liquidity zones."""
-    h1=candles(symbol,"1hour",3600)
-    m15=candles(symbol,"15min",900)
-    if len(h1)<51 or len(m15)<22:
-        LOG.info("Rejected %s: insufficient candles",symbol)
+def scan(symbol, allowed_side=None):
+    """HTF-aligned liquidity sweep/reclaim with 15m structure and volume confirmation."""
+    d1=candles(symbol,"1day",86400,limit=80)
+    h4=candles(symbol,"4hour",14400,limit=100)
+    h1=candles(symbol,"1hour",3600,limit=100)
+    m15=candles(symbol,"15min",900,limit=100)
+    if min(len(d1),len(h4),len(h1),len(m15))<55:
+        LOG.info("Rejected %s: insufficient multi-timeframe history",symbol)
+        return None
+    def aligned_direction(bars):
+        closes=[x["close"] for x in bars]
+        fast,slow=ema(closes,20),ema(closes,50)
+        prior_fast=ema(closes[:-3],20)
+        if fast>slow and closes[-1]>fast and fast>prior_fast: return "LONG"
+        if fast<slow and closes[-1]<fast and fast<prior_fast: return "SHORT"
+        return None
+    daily=aligned_direction(d1); four_hour=aligned_direction(h4); hourly=aligned_direction(h1)
+    if not daily or daily!=four_hour or daily!=hourly or daily!=allowed_side:
+        LOG.info("Rejected %s: D1/H4/H1 trend not aligned with BTC regime",symbol)
+        return None
+    side=daily
+    if not spike_guard(h1,side) or not spike_guard(h4,side):
+        LOG.info("Rejected %s: spike/late-trend protection",symbol)
         return None
 
-    h1_closes=[c["close"] for c in h1]
-    fast,slow=ema(h1_closes,20),ema(h1_closes,50)
-    if fast==slow:
-        LOG.info("Rejected %s: flat 1H trend",symbol)
-        return None
-    side="LONG" if fast>slow else "SHORT"
-
-    closes=[c["close"] for c in m15]
-    pullback_ema=ema(closes,20)
-    last=m15[-1]
-    entry=last["close"]
-
+    # Sweep the previous 20-hour liquidity extreme, then close back inside it.
+    sweep=h1[-1]; pool=h1[-21:-1]
+    if len(pool)<20: return None
+    prior_high=max(x["high"] for x in pool); prior_low=min(x["low"] for x in pool)
     if side=="LONG":
-        if not (last["low"]<=pullback_ema*1.003 and entry>pullback_ema and entry>last["open"]):
-            LOG.info("No simple LONG pullback: %s",symbol)
-            return None
-        stop=min(x["low"] for x in m15[-8:])*0.999
-        risk=entry-stop
+        swept=sweep["low"]<prior_low and sweep["close"]>prior_low and sweep["close"]>sweep["open"]
+        sweep_extreme=sweep["low"]
     else:
-        if not (last["high"]>=pullback_ema*0.997 and entry<pullback_ema and entry<last["open"]):
-            LOG.info("No simple SHORT pullback: %s",symbol)
-            return None
-        stop=max(x["high"] for x in m15[-8:])*1.001
-        risk=stop-entry
+        swept=sweep["high"]>prior_high and sweep["close"]<prior_high and sweep["close"]<sweep["open"]
+        sweep_extreme=sweep["high"]
+    if not swept:
+        LOG.info("Rejected %s: no 1H liquidity sweep and reclaim",symbol)
+        return None
 
-    if risk<=0:
+    # Confirm the reclaim with a 15m break and meaningful volume.
+    last=m15[-1]; previous=m15[-2]
+    prior_volumes=[x["volume"] for x in m15[-21:-1]]
+    median_volume=sorted(prior_volumes)[len(prior_volumes)//2] if prior_volumes else 0
+    confirmed=(last["close"]>last["open"] and last["close"]>previous["high"]) if side=="LONG" else (last["close"]<last["open"] and last["close"]<previous["low"])
+    if not confirmed or median_volume<=0 or last["volume"]<1.1*median_volume:
+        LOG.info("Rejected %s: no 15m structure/volume confirmation after sweep",symbol)
+        return None
+
+    entry=last["close"]; m15_atr=atr_value(m15,20)
+    if not m15_atr: return None
+    buffer=0.15*m15_atr
+    stop=sweep_extreme-buffer if side=="LONG" else sweep_extreme+buffer
+    risk=entry-stop if side=="LONG" else stop-entry
+    risk_pct=risk/entry*100 if entry else 0
+    if risk<=0 or not 0.15<=risk_pct<=2.0:
+        LOG.info("Rejected %s: stop distance is impractical (%.3f%%)",symbol,risk_pct)
         return None
     targets=structure_targets(h1,side,entry,risk)
     if targets is None:
-        LOG.info("Rejected %s: fewer than two valid 1H swing-liquidity targets at or beyond 2R",symbol)
+        LOG.info("Rejected %s: no two real opposing liquidity targets with usable spacing",symbol)
         return None
     tp1,tp2,rr=targets
-    return Signal(symbol,side,entry,stop,tp1,tp2,rr,"MEDIUM")
+    volume_ratio=last["volume"]/median_volume
+    score=50+min(volume_ratio,2.0)*10+min(rr,4.0)*5
+    return Signal(symbol,side,entry,stop,tp1,tp2,rr,"HIGH",score)
 
 def format_signal(s):
     symbol=s.symbol.replace("-", "/")
@@ -437,6 +514,14 @@ def send_pending_cancellation_notices(state):
         LOG.exception("Consolidated cancellation notice failed; will retry")
     return False
 
+def daily_signal_count(state, now=None):
+    """Count all signals issued on the current UTC day, including closed signals."""
+    now=int(now or time.time())
+    today=datetime.fromtimestamp(now,timezone.utc).date()
+    return sum(1 for p in state.values()
+               if p.get("symbol") and int(p.get("created_at") or 0)>0
+               and datetime.fromtimestamp(int(p["created_at"]),timezone.utc).date()==today)
+
 def run_cycle(symbols):
     state,state_sha=load_signal_state()
     changed=deduplicate_active_signals(state)
@@ -445,22 +530,40 @@ def run_cycle(symbols):
     blocked,headlines,healthy=news_gate()
     if blocked:
         LOG.warning("News risk warning only; continuing scan. healthy feeds=%s; headlines=%s",healthy,headlines or "unavailable")
-    for symbol in symbols:
-        try:
-            if has_active_signal(state,symbol):
-                LOG.info("Duplicate signal suppressed; an open signal already exists: %s",symbol)
-                continue
-            s=scan(symbol)
-            if s:
-                delivered=send(format_signal(s))
-                if delivered:
-                    key=f"{symbol}:{s.side}:{int(time.time())}"
-                    state[key]={"symbol":symbol,"side":s.side,"entry":s.entry,"stop":s.stop,"tp1":s.tp1,"tp2":s.tp2,"entered":False,"tp1_hit":False,"tp2_hit":False,"closed":False,"created_at":int(time.time()),"last_checked":int(time.time()//900*900)}
+
+    issued=daily_signal_count(state)
+    slots=max(0,MAX_SIGNALS_PER_UTC_DAY-issued)
+    LOG.info("Daily signal limit: %s/%s already issued; remaining slots=%s",issued,MAX_SIGNALS_PER_UTC_DAY,slots)
+    if slots:
+        regime=market_regime()
+        if regime is None:
+            LOG.info("No signals: BTC market regime is mixed/flat; waiting for alignment")
+        else:
+            LOG.info("BTC regime confirmed: %s; scanning all markets before ranking candidates",regime)
+            candidates=[]
+            for symbol in symbols:
+                try:
+                    if has_active_signal(state,symbol):
+                        LOG.info("Duplicate signal suppressed: %s",symbol)
+                        continue
+                    s=scan(symbol,allowed_side=regime)
+                    if s: candidates.append(s)
+                except Exception:
+                    LOG.exception("Scan failed: %s",symbol)
+            candidates.sort(key=lambda x:x.score,reverse=True)
+            selected=candidates[:slots]
+            LOG.info("Qualified candidates=%s; selected best=%s",len(candidates),len(selected))
+            for s in selected:
+                if send(format_signal(s)):
+                    created=int(time.time())
+                    key=f"{s.symbol}:{s.side}:{created}"
+                    state[key]={"symbol":s.symbol,"side":s.side,"entry":s.entry,"stop":s.stop,
+                      "tp1":s.tp1,"tp2":s.tp2,"entered":False,"tp1_hit":False,"tp2_hit":False,
+                      "closed":False,"created_at":created,"last_checked":int(created//900*900)}
                     changed=True
-                    LOG.info("Telegram signal delivered and monitoring started: %s %s",symbol,s.side)
-                else: LOG.error("Signal NOT delivered to Telegram: %s %s",symbol,s.side)
-            else: LOG.info("No setup: %s",symbol)
-        except Exception: LOG.exception("Scan failed: %s",symbol)
+                    LOG.info("Top-ranked signal delivered: %s %s score=%.1f",s.symbol,s.side,s.score)
+                else:
+                    LOG.error("Signal NOT delivered to Telegram: %s %s",s.symbol,s.side)
     if changed: save_signal_state(state,state_sha)
 
 def main():
